@@ -842,10 +842,8 @@ body:has(.credit:not([hidden])) :is(#glitch,#far,#mid,#crt,#telemetry) { display
 }
 
 /* ===================================================================== §21.1 THE CITY (far layer) */
-#fx-city { display:none; width:100%; height:100%; contain:strict }
-.city #fx-city { display:block }
-.city #fx-scene,.city #far-fallback { display:none!important }
-.city #far { opacity:.92; filter:blur(.7px) }                         /* static: never animated */
+/* The city is the WebGL layer itself (fx.js Scene3D). fx.js adds .city once the ambient layer mounts. */
+.city #far { opacity:.92; filter:blur(.6px) }                         /* static: never animated */
 /* Grain + vignette: static, always on. The corners fall away; text in the middle stays clean. */
 .city .vig { background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgb(3 6 9 / .5) 74%,rgb(3 6 9 / .94) 100%) }
 /* Scan sweep: one hard band every ~9s, stepped like hardware. transform only. */
@@ -966,4 +964,132 @@ body:has(.credit:not([hidden])) :is(#glitch,#far,#mid,#crt,#telemetry) { display
 @media (prefers-reduced-motion:reduce) {
   .city #crt .roll { display:none }
   .fp-stream--condense,.venue { animation:none!important }
+}
+
+/* ============================================ §21.1 AMBIENT DREAD — overlay pass (city is js/city.js) */
+/* Vignette: strong. The edges fall away; the middle third, where text lands, stays clean. Static. */
+.city .vig { background:
+  linear-gradient(rgb(2 4 6 / .82),transparent 15%,transparent 82%,rgb(2 4 6 / .9)),
+  linear-gradient(90deg,rgb(2 4 6 / .7),transparent 13%,transparent 87%,rgb(2 4 6 / .7)),
+  radial-gradient(ellipse 74% 60% at 50% 47%,transparent 44%,rgb(2 4 6 / .58) 78%,rgb(2 4 6 / .97) 100%) }
+/* Grain: static tile, a touch heavier over the city so the dark has texture, not banding. */
+.city .grain { opacity:calc(.03 + var(--den) * .03) }
+/* Scanlines over the city: fixed, never animated. */
+.city .scan { opacity:calc(.16 + var(--den) * .12) }
+/* Scan band: one hard edge every ~9s, stuttering in 60 steps like a hardware refresh. */
+.city #crt .roll { height:5%; opacity:.5; animation:sweep 9s steps(60,end) infinite;
+  background:linear-gradient(transparent,rgb(56 240 255 / .07) 70%,rgb(56 240 255 / .32) 70% 74%,transparent 74%) }
+
+/* The watcher (built by fx.js on <body>): a reticle that hard-cuts between edge positions,
+   dragging two hairlines across the whole frame. Above the far/mid layers, below the stage. */
+#watch { position:fixed; inset:0; z-index:1; pointer-events:none; contain:strict; color:var(--cyan); --wx:-99px; --wy:-99px }
+#watch>i { position:absolute; display:block; background:currentColor; opacity:.11 }
+#watch .w-h { left:0; top:0; width:100%; height:1px; transform:translate3d(0,var(--wy),0) }
+#watch .w-v { left:0; top:0; width:1px; height:100%; transform:translate3d(var(--wx),0,0) }
+#watch .w-ret { position:absolute; left:0; top:0; width:30px; height:30px; margin:-15px 0 0 -15px; opacity:.6;
+  transform:translate3d(var(--wx),var(--wy),0);
+  background:
+    linear-gradient(currentColor,currentColor) 0 0/8px 1px no-repeat,linear-gradient(currentColor,currentColor) 0 0/1px 8px no-repeat,
+    linear-gradient(currentColor,currentColor) 100% 0/8px 1px no-repeat,linear-gradient(currentColor,currentColor) 100% 0/1px 8px no-repeat,
+    linear-gradient(currentColor,currentColor) 0 100%/8px 1px no-repeat,linear-gradient(currentColor,currentColor) 0 100%/1px 8px no-repeat,
+    linear-gradient(currentColor,currentColor) 100% 100%/8px 1px no-repeat,linear-gradient(currentColor,currentColor) 100% 100%/1px 8px no-repeat }
+#watch .w-ret b { position:absolute; left:50%; top:50%; width:3px; height:3px; margin:-1px 0 0 -1px; background:currentColor }
+#watch .w-ret span { position:absolute; left:36px; top:-2px; white-space:nowrap; font-size:8px; line-height:1.3; letter-spacing:.14em;
+  color:var(--txt); background:rgb(4 7 10 / .82); padding:1px 4px; border-left:1px solid currentColor }
+#watch.w-l .w-ret span { left:auto; right:36px; border-left:0; border-right:1px solid var(--cyan) }
+[data-den="0"] #watch,.black #watch,body:has(.statement:not([hidden])) #watch,body:has(.credit:not([hidden])) #watch,
+body:has(.why)[data-den="0"] #watch,[data-mood="calm"] #watch { display:none }
+@media (max-width:359px) { #watch .w-ret span { display:none } }
+
+/* ================================================= §21.2 the collection stream: a file being dumped */
+.fp-stream { position:relative; gap:0 6px; padding:0 2px;
+  background:repeating-linear-gradient(transparent 0 3px,rgb(56 240 255 / .025) 3px 4px),rgb(4 7 10 / .92);
+  border-top:1px solid var(--cyan) }
+/* The write head: a hard cyan rule at the bottom edge, where every row enters. */
+.fp-stream::after { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--cyan); z-index:1 }
+.fp-stream__col { border-right:1px dashed var(--rule) }
+.fp-stream__col:last-child { border-right:0 }
+.fp-stream__col:nth-child(2) { padding-bottom:1.6em }
+.fp-stream__col:nth-child(3) { padding-bottom:3.2em }
+.fp-stream__row { padding:.18em 3px .22em; border-bottom:1px solid var(--rule); animation:ingest 120ms steps(2,end) both }
+/* Each column's newest row is inverted: three write heads cascading at once. */
+.fp-stream__row:last-child { background:var(--cyan); border-color:var(--cyan) }
+.fp-stream__row:last-child .k,.fp-stream__row:last-child .v { color:var(--ink) }
+/* Older rows fall back: a dump, not a list. Stepped, not faded. */
+.fp-stream__row:nth-last-child(n+5) { opacity:.72 }
+.fp-stream__row:nth-last-child(n+9) { opacity:.46 }
+.fp-stream__row:nth-last-child(n+14) { opacity:.28 }
+.fp-stream__row .k { letter-spacing:.1em }
+@keyframes ingest { from { transform:translate3d(0,100%,0); background:var(--txt) } to { transform:none } }
+/* Condense: rows go hot, the whole stream crushes to a line in three hard frames. */
+.fp-stream--condense { animation:condense2 150ms steps(1,end) forwards; transform-origin:50% 0 }
+.fp-stream--condense .fp-stream__row { background:var(--soft); opacity:1 }
+@keyframes condense2 { 0% { transform:none } 33% { transform:scaleY(.42) } 66% { transform:scaleY(.08) } 100% { transform:scaleY(.015) } }
+/* The board lands in one stepped slam once the stream is gone. */
+.scene-open .fp .fp__group.in { animation:board-in 90ms steps(2,end) both }
+@keyframes board-in { from { transform:scaleY(.2); transform-origin:50% 0 } to { transform:none } }
+
+/* ========================================== §18.1 statement: the long address line, fitted */
+/* Lines up to 28 letters: one line, sized to fill. Longer lines (INSIDE SP JAIN GLOBAL SCHOOL OF
+   MANAGEMENT, 41) become two balanced lines at nearly twice the size instead of an 11px whisper.
+   --long is 0 or 1, computed from --letters; no clipping, no orphaned word. */
+.statement:not(.statement--mono) .statement__line {
+  --long:clamp(0,(var(--letters,12) - 28) * 100,1);
+  --cols:calc(var(--letters,12) * (1 - var(--long) * .5) + var(--long) * 3);
+  font-size:clamp(10px,min(calc((100vw - 2 * var(--side)) * 1.6 / var(--cols)),calc(160cqw / var(--cols))),134px);
+  white-space:normal; text-wrap:balance; overflow-wrap:normal; word-break:keep-all;
+  line-height:calc(1.46 - var(--long) * .4); transform:scaleY(calc(1.66 - var(--long) * .5))
+}
+
+@media (prefers-reduced-motion:reduce) {
+  #watch { display:none!important }
+  .fp-stream__row,.fp-stream--condense,.scene-open .fp .fp__group.in { animation:none!important }
+}
+/* §21.1 far furniture (built by fx.js Ambient on <body>): CCTV tiles of generated static, hex packets */
+#ambient { position:fixed; inset:0; z-index:0; pointer-events:none; contain:strict; color:var(--cyan) }
+#ambient .feed { position:absolute; margin:0; padding:2px; background:var(--ink); border:1px solid rgb(56 240 255 / .28); opacity:.62 }
+#ambient .feed canvas { display:block; width:56px; height:38px; image-rendering:pixelated }
+#ambient .feed figcaption { width:56px; margin-top:2px; overflow:hidden; font-size:7px; line-height:1.1; letter-spacing:.04em; white-space:pre; color:var(--dim) }
+#ambient .feed::before { content:""; position:absolute; right:4px; top:4px; width:3px; height:3px; background:var(--txt); opacity:.7 }
+#ambient .f1 { right:18px; top:calc(var(--top) + 20%) }
+#ambient .f2 { left:6px; top:52% }
+#ambient .f3 { left:6px; bottom:calc(var(--bt) + 12%) }
+#ambient .f4 { right:18px; bottom:calc(var(--bt) + 40%) }
+#ambient .packets { position:absolute; right:2px; top:15%; bottom:12%; width:4.4ch; overflow:hidden; font-size:8px; line-height:11px; letter-spacing:.06em; opacity:.3;
+  mask-image:linear-gradient(transparent,currentColor 12%,currentColor 88%,transparent) }
+#ambient .packets span { display:block; white-space:pre; animation:packets 44s linear infinite }
+@keyframes packets { to { transform:translate3d(0,-50%,0) } }
+[data-den="0"] #ambient,.black #ambient,body:has(.statement:not([hidden])) #ambient,body:has(.credit:not([hidden])) #ambient { display:none }
+@media (max-width:359px) { #ambient .feed figcaption { display:none } #ambient .f2 { top:47% } }
+@media (prefers-reduced-motion:reduce) { #ambient .packets span { animation:none!important } }
+
+/* ============================================ END CARD: four lines, alone, never corrupted */
+.credit {
+  width:min(92%,600px); margin:auto; padding:0; border:0; background:var(--ink);
+  text-align:center; color:var(--txt); font-size:clamp(12px,3.4vw,16px); line-height:1.4; letter-spacing:.02em
+}
+.d-fore>.credit { margin:auto; translate:0 -3dvh }                   /* optical centre sits above true centre */
+.credit::before { content:""; display:block; width:40px; height:1px; margin:0 auto clamp(22px,4dvh,40px); background:var(--dim) }
+.credit::after { display:none }
+.credit .credit__line { margin:0; font-family:inherit; text-shadow:none; animation:none; transform:none }
+.credit .credit__line.credit__line--thanks {
+  font-size:clamp(10px,2.8vw,12px); font-weight:500; letter-spacing:.32em; padding-left:.32em;
+  text-transform:uppercase; color:var(--dim); line-height:1.5
+}
+.credit .credit__line.credit__line--by {
+  margin-top:clamp(18px,3.4dvh,32px); font-size:clamp(23px,7.6vw,46px); font-weight:700;
+  line-height:1.06; letter-spacing:-.015em; text-transform:none; color:var(--txt); text-wrap:balance
+}
+.credit .credit__line.credit__line--team {
+  margin:clamp(16px,3dvh,28px) auto 0; font-size:clamp(11px,2.82vw,15px); font-weight:500;
+  line-height:1.6; letter-spacing:.04em; text-transform:none; color:color-mix(in srgb,var(--dim) 45%,var(--txt))
+}
+.credit .credit__line.credit__line--unit {
+  margin-top:clamp(28px,5dvh,52px); font-size:clamp(10px,2.7vw,12px); font-weight:700;
+  letter-spacing:.55em; padding-left:.55em; text-transform:uppercase; color:var(--cyan); line-height:1
+}
+.credit .credit__line.credit__line--unit::before { content:""; display:block; width:28px; height:1px; margin:0 auto 14px; background:var(--line) }
+/* Narrow phones: the three names break after the second "·" so no name is ever split. */
+@media (max-width:380px) {
+  .credit .credit__line.credit__line--team { max-width:calc(33 * (1ch + .04em) + 1ch) }
 }

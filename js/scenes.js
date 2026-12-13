@@ -64,13 +64,15 @@ export const SCRIPT = {
   'cta.2': 'Remove one thing it does not need to work.',
   'cta.3': 'Then do it again tomorrow.',
   'cred.1': 'Thank you for watching.',
-  'cred.2': 'A pitch by Team B6.',
+  'cred.2': 'Made by Jaisnav Mohapatra.',
+  'cred.3': 'Tanishka Lagoo · Krishna Sharma · Daiwik Aggarwal',
+  'cred.4': 'TEAM 6B',
 };
 
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
 export const NEVER_CORRUPT = new Set([
   'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3', 'room.4',
-  'cred.1', 'cred.2',
+  'cred.1', 'cred.2', 'cred.3', 'cred.4',
 ]);
 
 // FICTION. Drawn in-page by notify(). No Notification API, no permission, no real data.
@@ -550,63 +552,6 @@ async function geo(k) {
   await meaning(k, s.fore, 'geo.mean.4');
 }
 
-function cameraLock(source, plane, lock, label, mirrored) {
-  const scratch = document.createElement('canvas');
-  scratch.width = 32; scratch.height = 24;
-  const g = scratch.getContext('2d', { willReadFrequently: true });
-  const light = new Float32Array(32 * 24);
-  let step = 0, x, y;
-  const interval = setInterval(() => {
-    if (!g || document.hidden) return;
-    const w = source.videoWidth || (mirrored ? 0 : source.width);
-    const h = source.videoHeight || (mirrored ? 0 : source.height);
-    if (!w || !h) return;
-    let pixels;
-    try {
-      g.drawImage(source, 0, 0, 32, 24);
-      pixels = g.getImageData(0, 0, 32, 24).data;
-    } catch { return; }
-    let sum = 0, max = 0;
-    for (let i = 0, p = 0; i < light.length; i++, p += 4) {
-      const v = pixels[p] * 0.2126 + pixels[p + 1] * 0.7152 + pixels[p + 2] * 0.0722;
-      light[i] = v;
-      sum += v;
-      max = Math.max(max, v);
-    }
-    const mean = sum / light.length, threshold = mean + (max - mean) * 0.6;
-    let sx = 0, sy = 0, mass = 0;
-    for (let i = 0; i < light.length; i++) {
-      const weight = Math.max(0, light[i] - threshold);
-      sx += weight * (i % 32 + 0.5);
-      sy += weight * (Math.floor(i / 32) + 0.5);
-      mass += weight;
-    }
-    if (!mass) return;
-    const cx = sx / mass / 32, cy = sy / mass / 24;
-    const fw = plane.clientWidth, fh = plane.clientHeight;
-    const cover = Math.max(fw / w, fh / h);
-    const px = fw / 2 + ((mirrored ? 1 - cx : cx) - 0.5) * w * cover;
-    const py = fh / 2 + (cy - 0.5) * h * cover;
-    const fittedX = Math.max(0, Math.min(fw, px));
-    const fittedY = Math.max(0, Math.min(fh, py));
-    x = x == null ? fittedX : x + (fittedX - x) * 0.55;
-    y = y == null ? fittedY : y + (fittedY - y) * 0.55;
-    lock.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
-    lock.hidden = false;
-    step++;
-    if (step === 1 || step === 3 || step === 5) lock.dataset.lockStep = String(Math.floor(step / 2));
-    if (step < 5) return;
-    lock.classList.add('locked', 'lockon--locked');
-    const confidence = Math.round((max - mean) / 255 * 100);
-    const text = mirrored ? `SUBJECT · CLASS: HUMAN · CONFIDENCE ${confidence}% · HEURISTIC · TRACKED` : 'SUBJECT LOCKED · SIMULATED';
-    if (label.textContent !== text) label.textContent = text;
-  }, 125);
-  return () => {
-    clearInterval(interval);
-    light.fill(0);
-    scratch.width = scratch.height = 0;
-  };
-}
 function trackInfo(track) {
   let settings = {}, caps = {};
   try { settings = track?.getSettings?.() || {}; } catch { /* not exposed */ }
@@ -628,14 +573,10 @@ async function cam(k) {
   const video = k.h('video', { playsinline: true, muted: true, autoplay: true, 'aria-hidden': 'true' });
   video.muted = true;
   const sim = k.h('canvas.sim', { 'aria-hidden': 'true' });
-  const lockLabel = k.h('span.lockon__label', { text: 'ACQUIRING' });
-  const bracket = k.h('div.bracket.lockon', { hidden: true },
-    k.h('i'), k.h('i'), k.h('i'), k.h('i'),
-    k.h('div.lockon__bracket', { 'aria-hidden': 'true' }), lockLabel);
   const ts = k.h('span.mono-num', { text: '' });
   const plane = k.h('div.cam-plane', null, video, sim, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
   const front = k.h('div.cam-front', null, k.h('span.rec', { text: '● REC' }),
-    k.h('span.ts', null, k.h('span.cam-venue', { text: k.venue.name }), k.h('br'), ts), bracket);
+    k.h('span.ts', null, k.h('span.cam-venue', { text: k.venue.name }), k.h('br'), ts));
   const rig = k.h('div.cam-rig', null, k.h('i.cam-bloom'), plane, front);
   s.vis.append(k.h('div.cam', null, k.h('i.cam-floor'), rig));
 
@@ -669,13 +610,11 @@ async function cam(k) {
       k.live.videos.add(video);
       video.addEventListener('loadedmetadata', () => { res.lastElementChild.textContent = k.display(resolution()); }, { once: true });
       k.quiet(video.play().catch(() => { if (!released) k.release(); }));
-      k.live.stops.add(cameraLock(video, plane, bracket, lockLabel, true));
       track?.addEventListener('ended', () => { if (!released) k.release(); }, { once: true });
     } else {
       plane.classList.add('simulated');
       const feed = k.fx.simFeed(sim);
       k.live.stops.add(() => feed.stop());
-      k.live.stops.add(cameraLock(sim, plane, bracket, lockLabel, false));
     }
     const t0 = performance.now();
     const tsIv = setInterval(() => {
@@ -1072,11 +1011,15 @@ async function endCard(k) {
   }
   cta.replaceChildren(...lines);
   // The final frame: a quiet end card, alone, clean (never corrupted: it is not a cue).
-  const credit = k.h('div.credit', { 'aria-live': 'polite' }, ...['cred.1', 'cred.2'].map((id) =>
-    k.h('p.credit__line', { 'data-cue': id, text: SCRIPT[id] })));
+  const creditLines = ['cred.1', 'cred.2', 'cred.3', 'cred.4'];
+  const credit = k.h('div.credit', { 'aria-live': 'polite' },
+    k.h('p.credit__line.credit__line--thanks', { 'data-cue': 'cred.1', text: SCRIPT['cred.1'] }),
+    k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }),
+    k.h('p.credit__line.credit__line--team', { 'data-cue': 'cred.3', text: SCRIPT['cred.3'] }),
+    k.h('p.credit__line.credit__line--unit', { 'data-cue': 'cred.4', text: SCRIPT['cred.4'] }));
   cta.remove();
   fore.append(credit);
-  await k.holdText(`${SCRIPT['cred.1']} ${SCRIPT['cred.2']}`);
+  await k.holdText(creditLines.map((id) => SCRIPT[id]).join(' '));
   const buttons = k.h('div.end-btns', null,
     k.h('button.pbtn', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
     k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }));

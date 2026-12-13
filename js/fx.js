@@ -8,6 +8,7 @@ export function setReducedMotion(on) {
   Rain.on(Rain.wanted);
   Chatter.density(DEN);
   Watcher.sync();
+  Ambient.sync();
 }
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -89,10 +90,11 @@ export const Parallax = (() => {
 
 /* --------------------------------------------------------------- Scene3D */
 // The one WebGL layer: a single fullscreen triangle, one draw call per frame.
-// Tunnel + fog + stars + code columns at three depths + debris (wall panels and radial
-// streaks rushing at the viewer). Everything scales from one uniform: uDen (density).
-// Depth-of-field is done in-shader (lines soften with depth) instead of a CSS blur on an
-// animated canvas, which would force a re-blur every frame on the compositor.
+// §21.1: a dark city seen from above at a tilt — an isometric street grid on a receding ground
+// plane, lots with rim-lit blocks and a few lit windows, network links that snap between street
+// intersections and vanish, constant-speed traffic dots (never in the middle third, where text
+// lands), and faint code columns at peak density. Everything scales from one uniform: uDen.
+// Lines thin with distance in-shader instead of a CSS blur on an animated canvas.
 const VERT = 'attribute vec2 aP;void main(){gl_Position=vec4(aP,0.0,1.0);}';
 const FRAG = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -114,54 +116,88 @@ float code(vec2 uv,float n,float spd,float seed,float th){
   float cx=abs(fract(uv.x*n)-0.5);
   return step(th,rc)*tr*g*smoothstep(0.36,0.14,cx);
 }
+float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.0,1.0);return length(pa-ba*h);}
+vec2 ground(vec2 s){float z=1.0/(0.95-s.y);vec2 g=vec2(s.x*z,z)*30.0;return vec2(g.x-g.y,g.x+g.y)*0.7071;}
 void main(){
   vec2 uv=gl_FragCoord.xy/uRes;
   vec2 p=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
   float tick=floor(uTime*14.0);
   float tear=step(0.9,h21(vec2(floor(gl_FragCoord.y/7.0),tick)))*uHush;
   p.x+=tear*0.03*(h21(vec2(tick,3.0))-0.5);
-  vec2 c=uPtr*vec2(-0.09,0.09)+uDrift*0.07;
-  vec2 q=p-c;
-  q.y*=1.0+uCol*30.0;
-  float ax=abs(q.x)*1.25, ay=abs(q.y);
-  float r=max(ax,ay)+0.0015;
-  float z=0.28/r;
-  bool wall=ax>ay;
-  float s=wall?q.y/r:q.x*1.25/r;
-  float face=wall?(q.x>0.0?0.0:1.0):(q.y>0.0?2.0:3.0);
-  float zz=z*1.6+uPhase;
-  float w=clamp(0.03+z*0.02,0.03,0.45);
-  float lu=smoothstep(0.5-w,0.5,abs(fract(s*2.5)-0.5));
-  float lv=smoothstep(0.5-w*1.3,0.5,abs(fract(zz)-0.5));
-  float fog=exp(-z*0.35);
-  float flo=face==3.0?1.0:0.62;
-  float grid=max(lu,lv*0.85)*fog*flo;
-  float seam=smoothstep(0.05,0.0,abs(ax-ay)/r)*fog;
-  float pan=step(0.985-uDen*0.04,h21(vec2(floor(s*2.5)+face*11.0,floor(zz))))*fog*(0.5+0.5*lu);
-  float ang=atan(q.y,q.x);
-  float sec=ang*9.0;
-  float ra=h21(vec2(floor(sec),5.0));
-  float st=step(0.9-uDen*0.14,ra)*smoothstep(0.96,1.0,fract(log(r+0.001)*1.3-uPhase*(0.35+ra*0.5)+ra*7.0));
-  st*=smoothstep(0.36,0.5,abs(fract(sec)-0.5));
-  vec2 sp=(p+uPtr*vec2(-0.02,0.02)+uDrift*0.02)*26.0;
-  sp.y+=uTime*0.12;
-  vec2 cell=floor(sp); vec2 f=fract(sp)-0.5;
-  float rn=h21(cell);
-  vec2 off=vec2(h21(cell+3.1),h21(cell+7.7))-0.5;
-  float star=step(0.975-uDen*0.045,rn)*smoothstep(0.12,0.0,length(f-off*0.6));
-  star*=0.55+0.45*sin(uTime*1.7+rn*60.0);
-  float cd=code(uv+uPtr*0.004,64.0,0.05,11.0,0.74-uDen*0.12)*0.35*smoothstep(0.1,0.3,uDen)
-          +code(uv+uPtr*0.01,38.0,0.1,23.0,0.82-uDen*0.1)*0.6*smoothstep(0.4,0.6,uDen)
-          +code(uv+uPtr*0.02,20.0,0.16,37.0,0.9-uDen*0.08)*smoothstep(0.65,0.85,uDen);
-  float breath=0.6+0.4*sin(uTime*0.9);
-  float line=exp(-abs(p.y)*160.0)*smoothstep(0.95,0.1,abs(p.x))*breath;
-  float k=1.0-uCol;
+  vec2 c=uPtr*vec2(-0.05,0.05)+uDrift*0.025;
+  vec2 s=p-c;
+  s.y*=1.0+uCol*30.0;
+  s.y=min(s.y,0.9);
+  float z=1.0/(0.95-s.y);
+  vec2 dr=vec2(uPhase*0.9,uPhase*0.35);
+  vec2 r=ground(s)+dr;
+  float pw=30.0*z*max(z,1.0)/uRes.y;
+  float fog=min(1.0,exp(-(z-0.69)*0.8));
+  vec2 fs=abs(fract(r*0.25+0.5)-0.5)*4.0;
+  float street=1.0-smoothstep(pw*0.5,pw*1.5,min(fs.x,fs.y));
+  vec2 fl=abs(fract(r+0.5)-0.5);
+  float lot=(1.0-smoothstep(pw*0.3,pw*1.1,min(fl.x,fl.y)))*0.09;
+  vec2 id=floor(r);
+  float hb=h21(id+vec2(17.0,3.0));
+  vec2 lf=fract(r)-0.5;
+  float d=max(abs(lf.x),abs(lf.y));
+  float bld=step(0.22,hb)*step(0.16,h21(floor(r*0.25)+5.0));   // some blocks are parks: no buildings
+  float dist=0.55+0.9*h21(floor(r*0.125)+11.0);                   // districts: some brighter than others
+  float rim=(1.0-smoothstep(pw*0.4,pw*1.3,abs(d-0.34)))*bld*(0.2+0.6*hb)*dist;
+  // Extrusion: tall lots get a roof outline sampled one storey up the screen (nearer = taller),
+  // so footprint + roof read as wireframe blocks. Two tiers. No geometry, two extra samples.
+  float roof=0.0;
+  for(int t=0;t<2;t++){
+    vec2 r2=ground(s-vec2(0.0,(0.026+float(t)*0.03)/z))+dr;
+    vec2 i2=floor(r2);
+    float h2=h21(i2+vec2(17.0,3.0))*step(0.16,h21(floor(r2*0.25)+5.0));
+    vec2 l2=fract(r2)-0.5;
+    float d2=max(abs(l2.x),abs(l2.y));
+    float tall=step(0.62+float(t)*0.22,h2);
+    roof=max(roof,tall*(1.0-smoothstep(pw*0.4,pw*1.4,abs(d2-0.34)))+tall*step(d2,0.34)*0.07);
+  }
+  float fill=step(d,0.34)*bld*(0.03+0.08*hb);
+  vec2 wq=(lf+0.34)*6.0;
+  vec2 wf=fract(wq)-0.5;
+  float win=step(0.94,h21(id*7.1+floor(wq)+floor(uTime*0.25+hb*9.0)))*step(d,0.3)*bld
+           *step(max(abs(wf.x),abs(wf.y)),0.22)*smoothstep(2.3,1.1,z);
+  vec2 cn=floor((ground(vec2(0.0,0.05))+dr)*0.25)*4.0;
+  float lk=0.0, nd=0.0;
+  for(int k=0;k<3;k++){
+    float fk=float(k);
+    float tt=uTime*(0.55+fk*0.17)+fk*0.37;
+    float sl=floor(tt), f=fract(tt);
+    float vis=step(f,0.3)*(f<0.08?1.0:0.5);
+    vec2 a=cn+(floor(vec2(h21(vec2(sl,fk)),h21(vec2(fk,sl+1.0)))*7.0)-3.0)*4.0;
+    vec2 b=cn+(floor(vec2(h21(vec2(sl,fk+9.0)),h21(vec2(fk+9.0,sl+2.0)))*7.0)-3.0)*4.0;
+    vec2 m=vec2(b.x,a.y);
+    float dd=k==2?seg(r,a,b):min(seg(r,a,m),seg(r,m,b));
+    lk=max(lk,(1.0-smoothstep(pw*0.5,pw*1.6,dd))*vis);
+    vec2 da=abs(r-a), db=abs(r-b);
+    float dn=min(max(da.x,da.y),max(db.x,db.y));
+    nd=max(nd,(step(dn,0.12)+step(abs(dn-0.42),0.04))*vis);
+  }
+  float ia=floor(r.x*0.25+0.5);
+  float pa=3.0+5.0*h21(vec2(ia,2.0));
+  float sa=h21(vec2(ia,1.0))>0.5?1.0:-1.0;
+  float ca=fract((r.y-sa*uTime*1.4+h21(vec2(ia,3.0))*pa)/pa)*pa;
+  float ib=floor(r.y*0.25+0.5);
+  float pb=3.0+5.0*h21(vec2(ib,5.0));
+  float sb=h21(vec2(ib,4.0))>0.5?1.0:-1.0;
+  float cb=fract((r.x-sb*uTime*1.4+h21(vec2(ib,6.0))*pb)/pb)*pb;
+  float car=max(step(fs.x,0.09)*step(ca,0.2),step(fs.y,0.09)*step(cb,0.2));
+  car*=step(0.1667,abs(uv.y-0.5))*smoothstep(2.4,1.2,z);
+  float cd=code(uv+uPtr*0.02,20.0,0.16,37.0,0.9-uDen*0.08)*smoothstep(0.65,0.9,uDen);
+  float breath=0.85+0.15*sin(uTime*0.45);
+  float line=exp(-abs(p.y)*160.0)*smoothstep(0.95,0.1,abs(p.x))*(0.6+0.4*sin(uTime*0.9));
+  float k2=1.0-uCol;
   float on=smoothstep(0.0,0.2,uDen);
-  float L=(grid*0.8+seam*0.6+pan*0.9)*on*k+star*0.6*(0.3+0.7*on)*k+cd*0.6*k+st*0.8*uDen*k;
-  float gain=mix(0.16,0.5,uDen)*(1.0-uHush*0.5);
+  float city=(street*0.6*breath+lot+rim*0.5+roof*0.75*dist+fill+win*0.8)*fog;
+  float L=(city+(lk*1.1+nd)*(0.4+0.6*fog)+car*0.85)*on*k2+cd*0.3*k2;
+  float gain=mix(0.22,0.6,uDen)*(1.0-uHush*0.45);
   vec3 col=uTint*min(L,1.4)*gain+uTint*line*0.38*uCol;
-  col+=vec3(1.0,0.18,0.33)*uHeat*grid*on*0.18*k;
-  col*=smoothstep(1.35,0.2,length(p));
+  col+=vec3(1.0,0.18,0.33)*uHeat*street*fog*on*0.14*k2;
+  col*=smoothstep(1.3,0.25,length(p));
   col=min(col,vec3(0.55));
   gl_FragColor=vec4(col,max(col.r,max(col.g,col.b)));
 }`;
@@ -464,6 +500,99 @@ function telemetry() {
   };
 }
 
+/* --------------------------------------------------------------- Ambient */
+// §21.1 far-layer furniture the shader cannot do cheaply: 3–4 tiny CCTV tiles and a hex packet
+// strip. The tiles only ever show GENERATED static and wireframe silhouettes — no camera, no
+// person, no scene. 12fps, tiny 2D canvases, one Ticker subscriber. Decorative DOM on <body>.
+export const Ambient = (() => {
+  let el = null, on = false, acc = 0, secAcc = 0, t0 = 0, resolveAt = 0, frameN = 0;
+  const tiles = [], TW = 56, TH = 38;
+  function build() {
+    document.body.classList.add('city');
+    el = document.createElement('div');
+    el.id = 'ambient';
+    el.setAttribute('aria-hidden', 'true');
+    const n = innerWidth < 520 ? 3 : 4;
+    for (let i = 0; i < n; i++) {
+      const f = document.createElement('figure');
+      f.className = `feed f${i + 1}`;
+      const c = document.createElement('canvas');
+      c.width = TW; c.height = TH;
+      const cap = document.createElement('figcaption');
+      f.append(c, cap);
+      el.append(f);
+      const g = c.getContext('2d');
+      tiles.push({ g, cap, img: g ? g.createImageData(TW, TH) : null, id: i + 1, res: 0, kind: i % 3 });
+    }
+    const strip = document.createElement('div');
+    strip.className = 'packets';
+    const span = document.createElement('span');
+    let s = '';
+    for (let i = 0; i < 80; i++) s += `${hash(`PKT/${i}`).toString(16).toUpperCase().padStart(8, '0').slice(0, 4)}\n`;
+    span.textContent = s + s;                      // two copies: the loop at -50% is seamless
+    strip.append(span);
+    el.append(strip);
+    document.body.append(el);
+    t0 = performance.now(); resolveAt = t0 + rnd(2500, 5000);
+    for (const t of tiles) { noise(t, 0.55); label(t, 0); }
+  }
+  function noise(t, amp) {
+    if (!t.img) return;
+    const d = new Uint32Array(t.img.data.buffer), roll = (frameN * 2) % TH;
+    for (let y = 0, i = 0; y < TH; y++) {
+      const band = Math.abs(y - roll) < 2 ? 1.7 : 1;
+      for (let x = 0; x < TW; x++, i++) {
+        const v = Math.min(255, Math.random() * amp * band * 255) | 0;
+        d[i] = 0xff000000 | (((v * 0.9) | 0) << 16) | (((v * 0.86) | 0) << 8) | ((v * 0.5) | 0);  // ABGR: cold grey-cyan
+      }
+    }
+    t.g.putImageData(t.img, 0, 0);
+  }
+  // Wireframe only: a frame, a head, shoulders, a lock box. Generated geometry, never footage.
+  function silhouette(t) {
+    noise(t, 0.22);
+    const g = t.g, x = 18 + (t.id * 11) % 22;
+    g.strokeStyle = 'rgba(56,240,255,.9)';
+    g.lineWidth = 1;
+    g.beginPath();
+    if (t.kind === 1) { g.moveTo(0, 6); g.lineTo(20, 14); g.moveTo(56, 6); g.lineTo(36, 14); g.moveTo(0, 36); g.lineTo(20, 26); g.moveTo(56, 36); g.lineTo(36, 26); g.rect(20.5, 14.5, 16, 12); }
+    else g.rect(x - 12.5, 4.5, 25, 34);
+    g.moveTo(x + 4, 12); g.arc(x, 12, 4, 0, Math.PI * 2);
+    g.moveTo(x - 9, 33); g.quadraticCurveTo(x - 8, 19, x, 19); g.quadraticCurveTo(x + 8, 19, x + 9, 33);
+    g.stroke();
+    g.strokeStyle = 'rgba(201,226,226,.95)';
+    g.strokeRect(x - 6.5, 5.5, 13, 13);
+  }
+  function label(t, ms) {
+    const sec = Math.floor(ms / 1000);
+    t.cap.textContent = `0${t.id}·5F ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  }
+  function step(now, dt) {
+    acc += dt; secAcc += dt;
+    if (acc < 83) return;
+    acc = 0; frameN++;
+    if (now > resolveAt) {
+      const t = tiles[Math.random() * tiles.length | 0];
+      if (t) t.res = now + rnd(600, 900);
+      resolveAt = now + rnd(4000, 9000);
+    }
+    for (const t of tiles) { if (t.res > now) silhouette(t); else noise(t, 0.55); }
+    if (secAcc >= 1000) { secAcc = 0; for (const t of tiles) label(t, now - t0); }
+  }
+  return {
+    sync() {
+      const want = DEN > 0.05;
+      if (want && !el) build();
+      if (!el) return;
+      el.hidden = !want;
+      const run = want && !RM;
+      if (run === on) return;
+      on = run;
+      if (on) Ticker.add(step); else Ticker.remove(step);
+    },
+  };
+})();
+
 /* --------------------------------------------------------------- Watcher */
 // §21.1: the machine looking back. A reticle that hard-cuts between positions at the screen
 // edges (never the centre third, where text lands), dragging two full-frame hairlines with it.
@@ -517,6 +646,7 @@ export function setDensity(d, { snap = false } = {}) {
   Rain.density(DEN);
   Chatter.density(DEN);
   Watcher.sync();
+  Ambient.sync();
   const b = document.body;
   b.style.setProperty('--den', DEN.toFixed(2));
   b.dataset.den = DEN < 0.1 ? '0' : DEN < 0.45 ? '1' : DEN < 0.9 ? '2' : '3';

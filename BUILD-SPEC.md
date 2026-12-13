@@ -193,7 +193,9 @@ cta.2 Remove one thing it does not need to work.
 cta.3 Then do it again tomorrow.
 
 cred.1 Thank you for watching.
-cred.2 A pitch by Team B6.
+cred.2 Made by Jaisnav Mohapatra.
+cred.3 Tanishka Lagoo · Krishna Sharma · Daiwik Aggarwal
+cred.4 TEAM 6B
 ```
 
 Never-corrupt cue ids (see §4): all `*.deny`, `open.4`, `rev.1`, `rev.2`, `rev.3`, `mic.deny`.

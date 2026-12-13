@@ -1,6 +1,6 @@
 # THE FOOTPRINT
 
-A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about 100 seconds, and plays as a short film in which an anonymous app, its identity redacted, asks for your location, camera, and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step, no dependencies, and no network calls.
+A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about two and a half minutes, and plays as a short film in which an anonymous app, its identity redacted, takes your location without asking, then requests your camera and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step, no dependencies, and no network calls.
 
 The film is **silent**. It has no spoken narration. Its narration is on-screen kinetic type, and a synthesised score is an optional enhancement. Every line is fully readable with sound off.
 
@@ -14,7 +14,7 @@ Then open `http://localhost:5173`. Node 18 or newer is required. There is nothin
 
 ## Why it must be served over HTTPS on a real phone
 
-Browsers only allow the camera, microphone, and geolocation on a **secure origin**: `https://` or `localhost`. If you open the page from a plain `http://` address on a phone (for example, a LAN IP such as `http://192.168.1.20:5173`), the permission prompts never appear. The film still runs, but the camera and microphone scenes show as denied or unsupported. This is the most common reason the project looks broken on a phone. Use the GitHub Pages URL below, which is HTTPS, or a tunnel that gives you HTTPS.
+Browsers only allow the camera and microphone on a **secure origin**: `https://` or `localhost`. If you open the page from a plain `http://` address on a phone (for example, a LAN IP such as `http://192.168.1.20:5173`), the permission prompts never appear. The film still runs, but the camera and microphone scenes show as denied or unsupported. This is the most common reason the project looks broken on a phone. Use the GitHub Pages URL below, which is HTTPS, or a tunnel that gives you HTTPS.
 
 ## Fullscreen takeover (and why iPhone needs one extra step)
 
@@ -49,8 +49,8 @@ Before you present, check that the QR code scans with a phone camera and opens t
 | Flag | What it does |
 |---|---|
 | `?present` | Presenter screen for desktop: full-screen QR code, title, and preflight checklist. |
-| `?safe=1` | Simulates every permission. It never calls the camera, microphone, or location APIs. The same script and branches run with fake outcomes. Use it for rehearsal, or when you cannot grant permissions. |
-| `?test=1` | Diagnostics card: shows support for `getUserMedia`, geolocation, `navigator.permissions`, `navigator.wakeLock`, fullscreen, notifications, secure context, `dvh`, and reduced motion. |
+| `?safe=1` | Simulates every permission. It never calls the camera or microphone APIs. The same script and branches run with fake outcomes. Use it for rehearsal, or when you cannot grant permissions. |
+| `?test=1` | Diagnostics card: shows support for `getUserMedia`, `navigator.permissions`, `navigator.wakeLock`, fullscreen, notifications, secure context, `dvh`, and reduced motion. |
 | `?speed=1` | Development only. Removes the typewriter effect and waits, so you can reach the end quickly. |
 
 Flags can be combined, for example `?safe=1&test=1`.
