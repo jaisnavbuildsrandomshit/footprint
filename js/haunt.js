@@ -265,6 +265,66 @@ export function idCard({ photo, model, os, place, campus, when }) {
   return c;
 }
 
+// A slow double pulse in the hand, like a heartbeat. Repeats until stopped.
+export function heartbeat(on) {
+  clearInterval(beat);
+  beat = 0;
+  if (!on) { vibrate(0); return; }
+  const pulse = () => vibrate([70, 110, 50]);
+  pulse();
+  beat = setInterval(pulse, 1100);
+}
+
+// A red pill in the status bar, the way phones show screen recording. FAKE: nothing records.
+export function recPill(on, text = 'Screen recording') {
+  if (!on) { pill?.remove(); pill = null; return; }
+  shown.add('rec');
+  if (pill) return;
+  pill = document.createElement('div');
+  pill.className = 'sys-pill';
+  pill.textContent = text;
+  app().append(pill);
+}
+
+// A system-style banner, plainer than the app notifications. FAKE.
+export function banner(title, body, { ttl = 3400, kind = 'sync' } = {}) {
+  shown.add(kind);
+  const b = document.createElement('div');
+  b.className = 'sys-banner';
+  b.setAttribute('aria-hidden', 'true');
+  const t = document.createElement('b'); t.textContent = title;
+  const p = document.createElement('span'); p.textContent = body;
+  b.append(t, p);
+  app().append(b);
+  requestAnimationFrame(() => b.classList.add('in'));
+  vibrate(35);
+  setTimeout(() => { b.classList.remove('in'); setTimeout(() => b.remove(), 300); }, ttl);
+  return b;
+}
+
+// The battery figure in the status bar drops fast, as if something heavy is running. FAKE.
+export function drain(on) {
+  const el = document.getElementById('sb-bat');
+  clearInterval(drainIv);
+  drainIv = 0;
+  if (!el) return;
+  if (!on) { if (batSaved != null) el.textContent = batSaved; batSaved = null; el.classList.remove('draining'); return; }
+  if (batSaved == null) batSaved = el.textContent;
+  let v = parseInt(batSaved, 10);
+  if (!Number.isFinite(v)) v = 64;
+  el.classList.add('draining');
+  shown.add('battery');
+  drainIv = setInterval(() => { v = Math.max(1, v - 1); el.textContent = `${v}%`; }, 650);
+}
+
+// The screen tears for a moment.
+export function tear(ms = 220) {
+  const b = document.body;
+  b.classList.add('tear');
+  clearTimeout(tearT);
+  tearT = setTimeout(() => b.classList.remove('tear'), ms);
+}
+
 export function stopAll() {
   heartbeat(false);
   recPill(false);
