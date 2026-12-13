@@ -2,6 +2,14 @@
 // The text is the only narrator (spec §3). Scenes receive a kit `k` from engine.js and never
 // touch permission APIs directly: k.offer() owns the ALLOW/REFUSE shell and the requests.
 
+import { wasCounted } from './count.js';
+
+// The reveal says exactly what left the device. With the visit counter on (count.js), one
+// anonymous count did, so the claim narrows to what the viewer gave. Off, the original stands.
+const REV = () => wasCounted()
+  ? ['NOTHING YOU GAVE LEFT THIS DEVICE.', 'NONE OF IT WAS RECORDED.']
+  : ['NOTHING LEFT THIS DEVICE.', 'NOTHING WAS RECORDED.'];
+
 export const SCRIPT = {
   // open.2 is rewritten at runtime with the real number of fields read (never inflated).
   'open.1': 'You have not given me anything yet.',
@@ -49,7 +57,7 @@ export const SCRIPT = {
   'whyp.3': 'That is the footprint. Not one bad app. All of them, added up.',
   'whyp.6': 'You cannot delete it. You can only stop adding to it.',
 
-  'rev.1': 'Nothing left this device. Nothing was recorded.',
+  get 'rev.1'() { return wasCounted() ? 'Nothing you gave left this device. None of it was recorded.' : 'Nothing left this device. Nothing was recorded.'; },
   'rev.2': 'I am not the one watching you. The ones who are never introduce themselves.',
   'rev.3': 'Now go take the rest back.',
   'cta.1': 'One app. Tonight. Settings. Permissions.',
@@ -1010,8 +1018,8 @@ async function reveal(k) {
   k.sfx('drone', false);
   k.sfx('sting', 'reveal');
   const lines = k.h('div.rv-lines', null,
-    k.h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
-    k.h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' }));
+    k.h('h2.rv-line', { text: REV()[0] }),
+    k.h('h2.rv-line', { text: REV()[1] }));
   lines.hidden = true;
   const fix = fixCard(k);
   fix.hidden = true;
@@ -1073,11 +1081,14 @@ async function endCard(k) {
   const g = k.grants();
   const kids = [
     k.h('p.rv-tag', { text: 'SIMULATION ENDED' }),
-    k.h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
-    k.h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' }),
-    k.h('p.rv-body', { text: k.F.safe
-      ? 'This was a simulation. In safe mode every request was simulated. Nothing was stored, sent or kept.'
-      : 'This was a simulation. The requests were real; your answers stayed on this phone. Nothing was stored, sent or kept.' }),
+    k.h('h2.rv-line', { text: REV()[0] }),
+    k.h('h2.rv-line', { text: REV()[1] }),
+    k.h('p.rv-body', { text: (k.F.safe
+      ? 'This was a simulation. In safe mode every request was simulated.'
+      : 'This was a simulation. The requests were real; your answers stayed on this phone.')
+      + (wasCounted()
+        ? ' Nothing you gave was stored, sent or kept. The only thing sent was one anonymous visit count when the page opened: no cookie, no name, none of your answers.'
+        : ' Nothing was stored, sent or kept.') }),
     k.h('p.rv-tally', { text: `GRANTED ${g}/${k.asks} · DECLINED ${k.S.declined}/${k.asks} · LOCATION NOT ASKED` }),
     k.h('p.end-sig', { text: 'MOTH // 0x4A1F' }),
     k.h('p.rv-kicker', { text: 'NOW GO TAKE THE REST BACK.' }),

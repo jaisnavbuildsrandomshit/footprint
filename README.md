@@ -1,6 +1,6 @@
 # THE FOOTPRINT
 
-A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about two and a half minutes, and plays as a short film in which an anonymous app, its identity redacted, takes your location without asking, then requests your camera and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step, no dependencies, and no network calls.
+A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about two and a half minutes, and plays as a short film in which an anonymous app, its identity redacted, takes your location without asking, then requests your camera and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step and no dependencies. It makes no network calls, except one optional anonymous visit count (see [Visitor analytics](#visitor-analytics)).
 
 The film is **silent**. It has no spoken narration. Its narration is on-screen kinetic type, and a synthesised score is an optional enhancement. Every line is fully readable with sound off.
 
@@ -33,6 +33,30 @@ The page asks the browser for fullscreen from the opening tap (the "TAP ANYWHERE
 5. Wait about a minute. The site is live at `https://<user>.github.io/<repo>/`.
 
 Open that URL on your phone to test it. Remember to replace `<user>` and `<repo>` with your GitHub username and repository name.
+
+## Visitor analytics
+
+The page can count visits with [GoatCounter](https://www.goatcounter.com), a free, open-source, cookieless counter. It is **off by default**.
+
+**What you see** in the GoatCounter dashboard: total visits, unique visitors per day, browsers, operating systems (so iPhone vs Android), countries, and referring sites.
+
+**What is sent:** one request when the film's opening gate appears, carrying the page path, the page title, and the referring site if there is one. Nothing else: no cookie, no local storage, no screen size, no permission answers, no camera or microphone data, no score. GoatCounter reads browser, OS and country from the request itself and counts unique visitors with a hash that it rotates every day, so no device gets a lasting ID. The presenter screen (`?present`), `?test`, `?speed`, and `localhost` are not counted.
+
+**The ending changes to stay true.** With counting on, the reveal reads "Nothing you gave left this device. None of it was recorded." and the end card says that one anonymous visit count was sent. With counting off, the original lines are shown.
+
+**About "new devices":** GoatCounter's unique visitors are counted per day, so one phone that opens the page on two different days counts as a visitor on each day. Without a cookie or a stored ID, nothing can tell a returning phone from a new one over a longer period. That is the privacy trade-off the film is about.
+
+### Turn it on
+
+1. Sign up at goatcounter.com and pick a code, for example `footprint`. Your dashboard is then at `https://footprint.goatcounter.com`.
+2. In `index.html`, add that address to `img-src` in the Content-Security-Policy line:
+   ```
+   img-src 'self' data: https://footprint.goatcounter.com;
+   ```
+   That is the only edit. `js/count.js` reads the address from the policy, and the policy is also what lets the browser send the request. Leave `connect-src 'none'` as it is.
+3. Push, open the GitHub Pages URL on a phone, and check the dashboard. A visit can take a minute or two to show up.
+
+To turn counting off, remove the address from `img-src`.
 
 ## Make and print the QR code
 
@@ -84,7 +108,7 @@ This is the script, one row per on-screen line, with its cue id. The text is wha
 | `mic.deny` | Clean. Nothing kept. Stay like this. |
 | `rec.1` | Here is what you spent. |
 | `rec.2` | Contacts. No web page can ask. An installed app. One tap. |
-| `rev.1` | Nothing left this device. Nothing was recorded. |
+| `rev.1` | Nothing left this device. Nothing was recorded. *(with visit counting on: Nothing you gave left this device. None of it was recorded.)* |
 | `rev.2` | I am not the one watching you. I am the one who noticed. |
 | `rev.3` | Now go take the rest back. |
 

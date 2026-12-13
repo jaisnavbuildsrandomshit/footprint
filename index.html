@@ -7,7 +7,10 @@
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<!-- Nothing leaves this device. connect-src 'none' means the page cannot make a network request even by accident. -->
+<!-- connect-src 'none' means the page cannot make a network request even by accident.
+     Visit counting (js/count.js) is OFF until you add your GoatCounter address to img-src, e.g.
+       img-src 'self' data: https://yourcode.goatcounter.com;
+     That one address is the only thing the page can then reach, and it gets one anonymous count per visit. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">

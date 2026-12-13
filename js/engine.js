@@ -1,6 +1,7 @@
 // engine.js — scene machine, permission flow, branching, HUD, takeover, toasts.
 // Ground rules this file enforces:
-//  * Nothing leaves the device. No network APIs, no storage. State is in memory only.
+//  * Nothing the viewer gives leaves the device. No network APIs, no storage. State is in memory
+//    only. The one exception is count.js: a single anonymous visit count, off unless configured.
 //  * The only permission API is getUserMedia (camera, microphone). It is called in exactly one
 //    place, Perm.start(), and Perm.start() is called only from the ALLOW button's click handler.
 //    Location is never requested: the venue is a preloaded constant, asserted, never measured.
@@ -10,6 +11,7 @@
 import * as FX from './fx.js';
 import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
 import { Audio } from './audio.js';
+import { countVisit, wasCounted } from './count.js';
 
 /* ------------------------------------------------------------------ env */
 const Q = new URLSearchParams(location.search);
@@ -1072,7 +1074,7 @@ function pageURL() {
 async function share() {
   const url = pageURL();
   try {
-    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'It read my phone before I tapped anything. Nothing leaves your phone.', url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: wasCounted() ? 'It read my phone before I tapped anything. None of it leaves your phone.' : 'It read my phone before I tapped anything. Nothing leaves your phone.', url }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('LINK COPIED'); return; } catch { /* no clipboard */ }
   toast(url);
@@ -1161,8 +1163,8 @@ function staticReveal() {
   mood('reveal'); density(0, true);
   fore.append(h('div.end-scroll', null,
     h('p.rv-tag', { text: 'SIMULATION ENDED' }),
-    h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
-    h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' })));
+    h('h2.rv-line', { text: wasCounted() ? 'NOTHING YOU GAVE LEFT THIS DEVICE.' : 'NOTHING LEFT THIS DEVICE.' }),
+    h('h2.rv-line', { text: wasCounted() ? 'NONE OF IT WAS RECORDED.' : 'NOTHING WAS RECORDED.' })));
 }
 
 /* --------------------------------------------------------- global exits */
@@ -1322,6 +1324,6 @@ function main() {
   if (F.test) { testCard(); return; }
   const wide = innerWidth > 900;
   if (F.present || (wide && !F.play && !F.safe && !F.speed)) { initFX(); presenter(); }
-  else gate();
+  else { if (!F.speed) countVisit(); gate(); }
 }
 main();
