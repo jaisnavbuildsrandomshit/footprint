@@ -3,3 +3,4 @@ Thumbs.db
 .codegraph/
 node_modules/
 _preview.html
+BUILD-SPEC.md
