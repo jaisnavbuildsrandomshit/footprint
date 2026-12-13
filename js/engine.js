@@ -2,8 +2,9 @@
 // Ground rules this file enforces:
 //  * Nothing the viewer gives leaves the device. No network APIs, no storage. State is in memory
 //    only. The one exception is count.js: a single anonymous visit count, off unless configured.
-//  * The only permission API is getUserMedia (camera, microphone). It is called in exactly one
-//    place, Perm.start(), and Perm.start() is called only from the ALLOW button's click handler.
+//  * The only permission API is getUserMedia (camera, microphone). Perm.start() is called only
+//    from the ALLOW button's click handler. Perm.flip() is the one other call: after a camera
+//    grant, it swaps to the rear camera (no new prompt). Both go through mediaRequest().
 //    Location is never requested: the venue is a preloaded constant, asserted, never measured.
 //  * Every capture is released by release(), which runs at the end of every scene, on skip,
 //    replay, visibilitychange(hidden), pagehide, fullscreen exit is harmless, and on any error.
@@ -12,6 +13,7 @@ import * as FX from './fx.js';
 import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
 import { Audio } from './audio.js';
 import { countVisit, wasCounted } from './count.js';
+import * as Haunt from './haunt.js';
 
 /* ------------------------------------------------------------------ env */
 const Q = new URLSearchParams(location.search);
@@ -148,6 +150,7 @@ const footprint = () => 12 + (S.located ? 24 : 0) + (S.grant.cam ? 28 : 0) + (S.
 // corruption = grants / ASKS. Six type layers, three per grant (see Narr below).
 const corruptLevel = () => [0, 2, 3][grants()] ?? 3;
 function resetState() {
+  Haunt.resetFakes();
   S.grant = { cam: false, mic: false };
   S.asked = { cam: false, mic: false };
   S.located = false;
@@ -557,6 +560,7 @@ function release({ keepMicSilent = false } = {}) {
   Live.videos.clear();
   for (const c of [...Live.ctxs]) { try { quiet(c.close()); } catch { /* ignore */ } }
   Live.ctxs.clear();
+  Haunt.stopAll();                                    // takeover fiction ends with the capture
   if (!keepMicSilent) restoreAfterMic();
 }
 
@@ -578,10 +582,16 @@ const Perm = {
     }
     return Promise.resolve({ ok: false, reason: 'unsupported' });
   },
+  // Only after a camera grant. The caller stops the front camera first (most phones cannot
+  // hold both). A laptop has no rear camera: OverconstrainedError, and the scene skips the beat.
+  flip() {
+    if (F.safe) return simulate();
+    return mediaRequest({ video: { facingMode: { exact: 'environment' } } });
+  },
 };
 function analysisContext() {
-  // Visualisation only: MediaStreamSource -> AnalyserNode. Never connected to speakers,
-  // never recorded. Audio output is audio.js's job, not this.
+  // MediaStreamSource -> AnalyserNode for the meters. The mic scene also plays the room back
+  // through a 3-second DelayNode for a few seconds. Nothing is ever recorded or stored.
   try {
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return null;
@@ -1085,7 +1095,7 @@ const kit = {
   h, glow, $, F, S, IOS, venue: VENUE, asks: ASKS,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
-  offer, release, silenceForMic, record, locate, grants, footprint, notify, toast, onEnd,
+  offer, release, silenceForMic, flip: () => Perm.flip(), haunt: Haunt, record, locate, grants, footprint, notify, toast, onEnd,
   fingerprint, priorGrants, display, timeZone, live: Live, fx: FX, quiet, guard,
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),

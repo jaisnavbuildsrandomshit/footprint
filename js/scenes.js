@@ -3,6 +3,7 @@
 // touch permission APIs directly: k.offer() owns the ALLOW/REFUSE shell and the requests.
 
 import { wasCounted } from './count.js';
+import { confession, mark } from './haunt.js';
 
 // The reveal says exactly what left the device. With the visit counter on (count.js), one
 // anonymous count did, so the claim narrows to what the viewer gave. Off, the original stands.
@@ -35,9 +36,12 @@ export const SCRIPT = {
   'cam.ask': 'Now it wants to see.',
   'cam.ask2': 'Do you want me looking at you.',
   'cam.allow': 'Thank you.',
+  'cam.face': 'There you are.',
   'cam.human.1': 'I can see the wall behind you.',
-  'cam.human.2': 'You did it for free.',
   'cam.hold': 'Hold still.',
+  'cam.sent': 'Got it.',
+  'cam.flip.1': 'Now the other one.',
+  'cam.flip.2': 'Who is that next to you.',
   'cam.deny': 'You kept the camera closed.',
   'cam.mean.1': 'One frame says what you own, who you are with, and what is on your wall.',
   'cam.mean.2': 'Stored with a time, it says what you do every evening.',
@@ -45,6 +49,8 @@ export const SCRIPT = {
   'mic.ask': 'Now it wants to hear.',
   'mic.ask2': 'Not what you say to it. Everything else.',
   'mic.allow': 'That is you. Right now.',
+  'mic.echo.1': 'Listen.',
+  'mic.echo.2': 'That was you. Three seconds ago.',
   'mic.live.1': 'The fridge. The chair. Whoever is behind you.',
   'mic.live.2': 'Twenty seconds of that is enough to know what room you are in.',
   'mic.live.3': 'I will not keep it. Watch.',
@@ -58,6 +64,7 @@ export const SCRIPT = {
   'whyp.6': 'You cannot delete it. You can only stop adding to it.',
 
   get 'rev.1'() { return wasCounted() ? 'Nothing you gave left this device. None of it was recorded.' : 'Nothing left this device. Nothing was recorded.'; },
+  get 'rev.fake'() { return confession(); },
   'rev.2': 'I am not the one watching you. The ones who are never introduce themselves.',
   'rev.3': 'Now go take the rest back.',
   'cta.1': 'One app. Tonight. Settings. Permissions.',
@@ -70,7 +77,7 @@ export const SCRIPT = {
 
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
 export const NEVER_CORRUPT = new Set([
-  'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3', 'room.4',
+  'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.fake', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3', 'room.4',
   'cam.allow', 'cam.hold', 'cred.2', 'cred.3', 'cred.4',
 ]);
 
@@ -620,6 +627,34 @@ function trackInfo(track) {
   };
 }
 
+// Map a region in normalised video coordinates onto a layer drawn with object-fit: cover.
+function coverRect(layer, vw, vh, r, mirrored) {
+  const L = layer.getBoundingClientRect();
+  if (!vw || !vh) { vw = L.width; vh = L.height; }
+  const sc = Math.max(L.width / vw, L.height / vh), dw = vw * sc, dh = vh * sc;
+  const ox = (L.width - dw) / 2, oy = (L.height - dh) / 2;
+  let x = ox + r.x * dw;
+  const w = r.w * dw;
+  if (mirrored) x = L.width - x - w;
+  return { x, y: oy + r.y * dh, w, h: r.h * dh };
+}
+// Draw the current picture into a canvas the way the layer shows it (cover, mirrored if front).
+function snapshot(canvas, source, mirrored) {
+  const L = canvas.getBoundingClientRect();
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.round(L.width * dpr); canvas.height = Math.round(L.height * dpr);
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  const vw = source.videoWidth || source.width, vh = source.videoHeight || source.height;
+  if (!vw || !vh) return;
+  const sc = Math.max(canvas.width / vw, canvas.height / vh);
+  g.save();
+  if (mirrored) { g.translate(canvas.width, 0); g.scale(-1, 1); }
+  g.filter = 'grayscale(1) contrast(1.35) brightness(.9)';
+  try { g.drawImage(source, (canvas.width - vw * sc) / 2, (canvas.height - vh * sc) / 2, vw * sc, vh * sc); } catch { /* ignore */ }
+  g.restore();
+}
+
 async function cam(k) {
   await k.cut('hard');
   const s = shell(k, { n: '01', label: 'CAMERA', kind: 'cam', q: 'Let it see your face?' });
@@ -627,99 +662,159 @@ async function cam(k) {
   k.density(1);
   const video = k.h('video', { playsinline: true, muted: true, autoplay: true, 'aria-hidden': 'true' });
   video.muted = true;
-  const sim = k.h('canvas.sim', { 'aria-hidden': 'true' });
-  const ts = k.h('span.mono-num', { text: '' });
-  const plane = k.h('div.cam-plane', { 'data-depth': '2' }, video, sim, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
-  // LIVE, not REC: nothing is being recorded, so the tag does not say it is.
-  const front = k.h('div.cam-front', { 'data-depth': '0' }, k.h('span.rec', { text: '● LIVE' }),
-    k.h('span.ts', null, k.h('span.cam-venue', { text: k.venue.name }), k.h('br'), ts));
-  const rig = k.h('div.cam-rig', null, k.h('i.cam-bloom', { 'data-depth': '2' }), plane, front);
-  s.vis.append(k.h('div.cam', null, k.h('i.cam-floor'), rig));
+  const plane = k.h('div.cam-plane', { 'data-depth': '2' }, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
+  const rig = k.h('div.cam-rig', null, plane);
+  s.vis.append(k.h('div.cam', null, rig));
 
   const d = k.offer({ kind: 'cam', ring: s.ring, onWaiting: () => s.root.classList.add('waiting') });
   await k.cue('cam.ask');
   if (!d.decided) await k.cue('cam.ask2');
   d.countdown();
   const r = await k.guard(d.result);
-  if (r.choice === 'allow') {
-    allowBeat(k, s, 'cam', 'CAMERA LIVE', 'FOOTPRINT +28%');
-    s.root.classList.add('live');
-    const track = r.stream?.getVideoTracks()[0];
-    const value = trackInfo(track);
-    const panel = proofPanel(k, 'cam', r.simulated ? 'CAMERA · SAFE MODE' : 'CAMERA TELEMETRY');
-    const resolution = () => {
-      const w = value('width') || video.videoWidth, h = value('height') || video.videoHeight;
-      return w && h ? `${w}×${h}` : null;
-    };
-    const res = proofRow(k, 'RES', resolution());
-    panel.dataset.depth = '1';
-    panel.append(res, proofRow(k, 'FPS', formatted(value('frameRate'), 1, '')),
-      proofRow(k, 'FACING', value('facingMode')), proofRow(k, 'LABEL', shortHash(k, track?.label)));
-    s.vis.append(panel);
-    // Frames actually presented on screen, counted by the browser. Shown only when it can be measured.
-    let seen = 0, counting = typeof video.requestVideoFrameCallback === 'function' && !!r.stream;
-    const countFrame = (_, meta) => { if (!counting) return; seen = meta?.presentedFrames ?? seen + 1; video.requestVideoFrameCallback(countFrame); };
-    if (counting) video.requestVideoFrameCallback(countFrame);
-    let released = false;
-    k.live.stops.add(() => {
-      released = true;
-      s.root.classList.remove('live');
-      panel.hidden = true;
-    });
-    if (r.stream) {
-      video.srcObject = r.stream;
-      k.live.videos.add(video);
-      video.addEventListener('loadedmetadata', () => { res.lastElementChild.textContent = k.display(resolution()); }, { once: true });
-      k.quiet(video.play().catch(() => { if (!released) k.release(); }));
-      track?.addEventListener('ended', () => { if (!released) k.release(); }, { once: true });
-    } else {
-      plane.classList.add('simulated');
-      const feed = k.fx.simFeed(sim);
-      k.live.stops.add(() => feed.stop());
-    }
-    const t0 = performance.now();
-    let frozen = false;
-    const p2 = (n) => String(n).padStart(2, '0');
-    const tsIv = setInterval(() => {
-      if (frozen) return;                        // the timecode stops with the picture
-      const d8 = new Date();
-      ts.textContent = `${p2(d8.getHours())}:${p2(d8.getMinutes())}:${p2(d8.getSeconds())} · T+${((performance.now() - t0) / 1000).toFixed(1)}S${counting ? ` · F${String(seen).padStart(4, '0')}` : ''}${r.simulated ? ' · SIMULATED' : ''}`;
-    }, 100);
-    k.live.stops.add(() => { clearInterval(tsIv); counting = false; });
-    // Polite. That is the horror of it.
-    await k.cue('cam.allow', { instant: true });
-    if (!released) await k.cue('cam.human.1', { instant: true });
-    if (!released) await k.cue('cam.human.2');
-    // The freeze: the picture stops, the timecode stops, the world stops, the score stops.
-    // The camera is still open. The machine is still talking.
-    k.sfx('stopAll');
-    try { video.pause(); } catch { /* ignore */ }
-    frozen = true;
-    plane.classList.add('frozen');
-    k.still(true);
-    if (!released) ts.textContent += ' · HELD';
-    if (!released) await k.cue('cam.hold', { instant: true, duck: false });
-    if (!released) await k.wait(1600);
-    const framesSeen = seen;
-    k.release();                                 // every track stopped, here, now
-    plane.classList.add('black');
-    s.root.classList.add('released');
-    await k.wait(1400);                          // black, silent, before anything admits what happened
-    k.still(false);
-    const releasedCard = k.h('div.released', { role: 'status', 'data-depth': '0' },
-      k.glow('b', 'STREAM RELEASED — 0 SECONDS HELD', 'rl-title'),
-      k.h('span', { text: r.simulated ? 'Simulated feed closed.' : 'It was real. It was let go.' }),
-      framesSeen ? k.h('span.cam-frames.mono-num', { text: `${framesSeen} FRAMES SEEN · 0 KEPT` }) : null);
-    s.fore.append(releasedCard);
-    k.sfx('pop');
-    await k.wait(2600);
-    releasedCard.hidden = true;
-    await meaning(k, s.fore, 'cam.mean.1', 'cam.mean.2');
-  } else {
+  if (r.choice !== 'allow') {
     denyBeat(k, s, 'cam', r, 'NO CAMERA. NO FACE.');
     await k.cue('cam.deny', { duck: false });
     await k.wait(400);
+    return;
   }
+
+  allowBeat(k, s, 'cam', 'CAMERA LIVE', 'FOOTPRINT +28%');
+  const H = k.haunt;
+  // ---- 1. Your face, the whole screen. No frame around it, nothing between you and it.
+  s.root.classList.add('live', 'fullcam');
+  const sim = k.h('canvas.hc-sim');
+  const snap = k.h('canvas.hc-snap', { hidden: true });
+  const boxLabel = k.h('span', { text: 'SUBJECT 01' });
+  const box = k.h('div.hc-box', { hidden: true }, k.h('i'), k.h('i'), k.h('i'), k.h('i'), boxLabel);
+  const tag = k.h('div.hc-tag', null, k.h('b', { text: '● LIVE' }), k.h('span', { text: ' FRONT CAMERA' }));
+  const ts = k.h('div.hc-ts.mono-num');
+  const up = k.h('div.hc-up', { hidden: true });
+  const cam = k.h('div.hc', null, video, sim, snap, box, tag, ts, up);
+  H.surface().append(cam);
+  let mirrored = true, released = false, tracking = true, flipping = false;
+  const finder = H.skinFinder();
+  let live = r.stream, feed = null;
+  if (live) {
+    video.srcObject = live;
+    k.live.videos.add(video);
+    k.quiet(video.play().catch(() => { if (!released) k.release(); }));
+    live.getVideoTracks()[0]?.addEventListener('ended', () => { if (!released && live === r.stream && !flipping) k.release(); }, { once: true });
+  } else {
+    cam.classList.add('simulated');
+    feed = k.fx.simFeed(sim);
+  }
+  const p2 = (n) => String(n).padStart(2, '0');
+  const t0 = performance.now();
+  let match = 12, cur = null;
+  const tick = setInterval(() => {
+    const d8 = new Date();
+    ts.textContent = `${p2(d8.getHours())}:${p2(d8.getMinutes())}:${p2(d8.getSeconds())} · ${((performance.now() - t0) / 1000).toFixed(1)}s${r.simulated ? ' · SIMULATED' : ''}`;
+    if (!tracking) return;
+    const found = live ? finder.find(video) : null;
+    const t = performance.now() / 900;
+    const target = found || { x: 0.3 + Math.sin(t) * 0.04, y: 0.24 + Math.cos(t * 1.3) * 0.03, w: 0.4, h: 0.5 };
+    cur = cur ? { x: cur.x + (target.x - cur.x) * 0.45, y: cur.y + (target.y - cur.y) * 0.45, w: cur.w + (target.w - cur.w) * 0.3, h: cur.h + (target.h - cur.h) * 0.3 } : target;
+    const R = coverRect(cam, video.videoWidth, video.videoHeight, cur, mirrored && !!live);
+    box.style.cssText = `left:${R.x}px;top:${R.y}px;width:${R.w}px;height:${R.h}px`;
+    box.hidden = false;
+    match = Math.min(97, match + Math.random() * 3.2);
+    boxLabel.textContent = `SUBJECT 01 · MATCHING ${match.toFixed(0)}%`;
+  }, 110);
+  k.live.stops.add(() => {
+    released = true;
+    clearInterval(tick);
+    feed?.stop();
+    finder.drop();
+    for (const c of [sim, snap]) { c.width = c.height = 0; }   // the picture is gone, not hidden
+    s.root.classList.remove('live');
+  });
+
+  await k.cue('cam.allow', { instant: true });
+  if (!released) await k.cue('cam.face', { instant: true });
+  if (!released) await k.cue('cam.human.1', { instant: true });
+  if (!released) await k.cue('cam.hold', { instant: true, duck: false });
+
+  // ---- 2. The shutter. A still of you, and a bar that says it is leaving. FAKE: it is not.
+  if (!released) {
+    snapshot(snap, live ? video : sim, mirrored && !!live);
+    snap.hidden = false;
+    tracking = false;
+    box.classList.add('locked');
+    boxLabel.textContent = 'SUBJECT 01 · CAPTURED';
+    k.sfx('stopAll');
+    k.quiet(k.cut('white'));
+    H.vibrate([30, 40, 30]);
+    k.burst(3, 140);
+    tag.firstChild.textContent = '■ IMG_0417.JPG';
+    const bar = k.h('i.hc-bar');
+    const pct = k.h('b.mono-num', { text: '0%' });
+    up.append(k.h('span', { text: 'UPLOADING → 45.■■■.■■.12' }), k.h('div.hc-track', null, bar), pct);
+    up.hidden = false;
+    mark('upload');
+    k.mood('alarm');
+    let v = 0;
+    await new Promise((done) => {
+      const iv = setInterval(() => {
+        if (released) { clearInterval(iv); done(); return; }
+        v = Math.min(100, v + 2 + Math.random() * 7);
+        bar.style.transform = `scaleX(${v / 100})`;
+        pct.textContent = `${v.toFixed(0)}%`;
+        if (v >= 100) { clearInterval(iv); done(); }
+      }, k.F.speed ? 10 : 140);
+      k.live.stops.add(() => clearInterval(iv));
+    });
+    if (!released) {
+      H.banner('Uploads', '1 photo sent', { kind: 'upload' });
+      up.firstChild.textContent = 'SENT';
+      await k.cue('cam.sent', { instant: true });
+    }
+  }
+
+  // ---- 3. The other camera, without asking. Most phones need no new prompt for this.
+  if (!released && live) {
+    flipping = true;
+    snap.hidden = false;
+    live.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
+    const f = await k.flip().catch(() => ({ ok: false }));
+    if (!released && f?.ok && f.stream) {
+      live = f.stream;
+      mirrored = false;
+      video.srcObject = live;
+      k.quiet(video.play().catch(() => {}));
+      snap.hidden = true;
+      up.hidden = true;
+      box.hidden = true;
+      cam.classList.add('rear');
+      tag.replaceChildren(k.h('b', { text: '● LIVE' }), k.h('span', { text: ' REAR CAMERA' }));
+      H.tear(260);
+      await k.cue('cam.flip.1', { instant: true });
+      if (!released) await k.cue('cam.flip.2', { instant: true });
+      if (!released) await k.wait(1400);
+    }
+  } else if (!released && r.simulated) {
+    snap.hidden = true; up.hidden = true; box.hidden = true;
+    cam.classList.add('rear');
+    tag.replaceChildren(k.h('b', { text: '● LIVE' }), k.h('span', { text: ' REAR CAMERA · SIMULATED' }));
+    await k.cue('cam.flip.1', { instant: true });
+    if (!released) await k.cue('cam.flip.2', { instant: true });
+  }
+
+  // ---- 4. Let go. Everything stops here, and the screen says so.
+  k.release();
+  H.clearSurface();
+  s.root.classList.remove('fullcam');
+  plane.classList.add('black');
+  s.root.classList.add('released');
+  k.mood('neutral');
+  await k.wait(1200);
+  const releasedCard = k.h('div.released', { role: 'status', 'data-depth': '0' },
+    k.glow('b', 'BOTH CAMERAS RELEASED', 'rl-title'),
+    k.h('span', { text: r.simulated ? 'Simulated feed closed.' : 'It was real. It was let go. Nothing was sent.' }));
+  s.fore.append(releasedCard);
+  k.sfx('pop');
+  await k.wait(2400);
+  releasedCard.hidden = true;
+  await meaning(k, s.fore, 'cam.mean.1', 'cam.mean.2');
 }
 
 function microphoneProof(k, s, r, sp, label, disc) {
@@ -840,8 +935,25 @@ function microphoneProof(k, s, r, sp, label, disc) {
   track?.addEventListener('ended', () => { if (!stopped) k.release({ keepMicSilent: true }); }, { once: true });
   sample();
   interval = setInterval(sample, 100);
-  // The scene zeroes the counter on "Watch." This is only the backstop: never longer than 16s.
-  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 16000 - (performance.now() - startedAt)));
+  // The scene zeroes the counter on "Watch." This is only the backstop: never longer than 30s.
+  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 30000 - (performance.now() - startedAt)));
+}
+
+// Delay line: microphone -> 3 s DelayNode -> speaker. The browser's echo cancellation is on
+// (the default for getUserMedia audio), and the gain stays under 1 so it cannot build up.
+function echoRoom(k, r) {
+  if (!r.stream || !r.actx || k.F.speed) return null;
+  try {
+    const src = r.actx.createMediaStreamSource(r.stream);
+    const delay = r.actx.createDelay(4);
+    delay.delayTime.value = 3;
+    const gain = r.actx.createGain();
+    gain.gain.value = 0.85;
+    src.connect(delay).connect(gain).connect(r.actx.destination);
+    const stop = () => { try { src.disconnect(); delay.disconnect(); gain.disconnect(); } catch { /* gone */ } };
+    k.live.stops.add(stop);
+    return { fade() { try { gain.gain.setTargetAtTime(0, r.actx.currentTime, 0.25); } catch { stop(); } } };
+  } catch { return null; }
 }
 
 async function mic(k) {
@@ -868,11 +980,27 @@ async function mic(k) {
     allowBeat(k, s, 'mic', 'LISTENING', 'FOOTPRINT +32%', { sting: false });
     s.root.classList.add('live');
     microphoneProof(k, s, r, sp, label, disc);
-    // CAPTURED keeps counting, for real, through every one of these lines.
+    const H = k.haunt;
+    // The phone starts to behave like it belongs to someone else. All fiction; see haunt.js.
+    H.heartbeat(true);
+    H.recPill(true);
+    H.drain(true);
     await k.cue('mic.allow', { instant: true });
+    // The room, played back three seconds late. Live only: nothing is recorded, the delay line
+    // holds three seconds in memory and is torn down by release().
+    const echo = echoRoom(k, r);
+    H.banner('Contacts', 'Syncing 312 contacts…');
+    if (echo) {
+      await k.cue('mic.echo.1', { instant: true });
+      H.tear(200);
+      await k.wait(3600);
+      await k.cue('mic.echo.2', { instant: true });
+    }
+    H.banner('Photos', 'Backing up 1,204 items…', { kind: 'sync' });
+    H.tear(160);
     await k.cue('mic.live.1', { instant: true });
-    await k.cue('mic.live.2', { instant: true });
     await k.cue('mic.live.3', { instant: true, keep: true });
+    echo?.fade();
     await k.wait(900);
     k.release({ keepMicSilent: true });          // zero. DISCARDED. Every track stopped.
     k.clearCue();
@@ -1027,6 +1155,7 @@ async function reveal(k) {
 
   await k.cue('rev.1', { pos: 'center' });
   lines.hidden = false;
+  if (confession()) await k.cue('rev.fake');
   await k.cue('rev.2');
   fix.hidden = false;
   fix.classList.add('stack');
@@ -1088,7 +1217,8 @@ async function endCard(k) {
       : 'This was a simulation. The requests were real; your answers stayed on this phone.')
       + (wasCounted()
         ? ' Nothing you gave was stored, sent or kept. The only thing sent was one anonymous visit count when the page opened: no cookie, no name, none of your answers.'
-        : ' Nothing was stored, sent or kept.') }),
+        : ' Nothing was stored, sent or kept.')
+      + (confession() ? ` ${confession()}` : '') }),
     k.h('p.rv-tally', { text: `GRANTED ${g}/${k.asks} · DECLINED ${k.S.declined}/${k.asks} · LOCATION NOT ASKED` }),
     k.h('p.end-sig', { text: 'MOTH // 0x4A1F' }),
     k.h('p.rv-kicker', { text: 'NOW GO TAKE THE REST BACK.' }),
