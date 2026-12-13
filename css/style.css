@@ -76,7 +76,7 @@ h2 { font-size:clamp(21px,6vw,38px) }
 #glitch { z-index:3; display:none; mix-blend-mode:screen; contain:paint }
 :is(.glitch-1,.glitch-2,.glitch-3):not([data-mood="reveal"],[data-mood="calm"]) #glitch { display:block; opacity:.28 }
 .glitch-1 #glitch i:nth-child(n+3),.glitch-2 #glitch i:last-child { display:none }
-#glitch i { position:absolute; width:100%; height:2px; max-height:3px; background:linear-gradient(90deg,var(--alarm),transparent 22%,var(--cyan) 35% 76%,transparent); background-position:var(--gx) 0 }
+#glitch i { position:absolute; width:100%; height:2px; max-height:3px; background:linear-gradient(90deg,var(--txt),transparent 22%,var(--cyan) 35% 76%,transparent); background-position:var(--gx) 0 }
 #crt { z-index:4; inset:-22px; contain:paint }
 .scan,.cam-scan { background:repeating-linear-gradient(transparent 0 2px,var(--ink) 2px 3px); opacity:calc(.12 + var(--den)*.15) }
 #crt .roll,.cam-scan::before { content:""; position:absolute; height:7%; background:linear-gradient(transparent,var(--soft)); opacity:.36; animation:roll 7s linear infinite }
@@ -188,7 +188,6 @@ body:has(.lockon--locked) #telemetry::after {
 .c-br { right:var(--side); color:var(--warn) }
 .hj,.void,.fin,.verdict,.d-fore>.released { text-align:center; width:100% }
 .hj-title { margin:0 14px 16px; color:var(--cyan) }
-.hj-partial { margin:16px; font-size:13px }
 .glow { position:relative }
 .glow>.bl,.cam-bloom,.spec-bloom { position:absolute; inset:0; filter:blur(12px); opacity:.45; mix-blend-mode:screen; pointer-events:none }
 .glow>.tx { position:relative }
@@ -741,9 +740,12 @@ body:has(.statement:not([hidden])) .hud-ctl { color:var(--dim) }
 .statement::after { inset:auto 0 -2px auto; background:repeating-linear-gradient(90deg,var(--cyan) 0 2px,transparent 2px 5px) }
 .statement__line {
   display:block; margin:0; padding:0; letter-spacing:-.025em; font-weight:700; text-align:left;
-  font-size:clamp(26px,13.5vw,110px); font-size:clamp(11px,calc(170cqw / var(--letters,12)),134px);
-  line-height:1.46; transform:scaleY(1.66); transform-origin:left center;
-  -webkit-text-stroke:.009em currentColor; animation:none; text-wrap:balance
+  /* One line, always: sized from the viewport width and the letter count, so a 41-letter line
+     (INSIDE SP JAIN GLOBAL SCHOOL OF MANAGEMENT) fits at 320px without clipping or wrapping. */
+  font-size:clamp(26px,13.5vw,110px);
+  font-size:clamp(10px,min(calc((100vw - 2 * var(--side)) * 1.6 / var(--letters,12)),calc(160cqw / var(--letters,12))),134px);
+  line-height:1.46; transform:scaleY(1.66); transform-origin:left center; white-space:nowrap;
+  -webkit-text-stroke:.009em currentColor; animation:none
 }
 .statement--mono { padding-block:clamp(14px,3dvh,42px); top:calc(var(--top) + 60px) }
 .statement--mono .statement__line {
@@ -796,9 +798,7 @@ body:has(.statement:not([hidden])) .hud-ctl { color:var(--dim) }
 .ask-vis:has(>.venue) { grid-template:100% / 100% }
 .denied:has(.venue) .verdict:not(:empty) { align-self:end; padding-block:8px }
 .denied .venue { --confirmation:var(--acc); border-left-width:2px }
-.fp:has(.fp__group:nth-child(3) li:nth-child(7)) .fp__row { padding-block:clamp(1px,calc((100dvh - var(--top) - var(--bt)) * .015 - 11px),2px) }
 @media (max-height:720px) {
-  .fp:has(.fp__group:nth-child(3) li:nth-child(7)) .fp__row { padding-block:0; line-height:1.14 }
   .fp__title { padding-block:3px }
   .venue__row { padding:5px 8px }
   .venue__name { padding-top:12px }
@@ -818,13 +818,15 @@ body:has(.statement:not([hidden])) .hud-ctl { color:var(--dim) }
   line-height:1.6; letter-spacing:.13em; color:color-mix(in srgb,var(--dim) 60%,var(--txt))
 }
 .credit__line { font:inherit; text-transform:none; letter-spacing:inherit; text-shadow:none; animation:none }
-.credit__line+.credit__line { margin-top:14px; color:var(--txt) }
+.credit__line:first-child { font-size:clamp(20px,6.2vw,34px); line-height:1.25; letter-spacing:.02em; color:var(--txt); font-weight:400; text-wrap:balance }
+.credit__line+.credit__line { margin-top:clamp(14px,2.4dvh,22px); font-size:clamp(11px,3.1vw,14px); letter-spacing:.2em; text-transform:uppercase; color:color-mix(in srgb,var(--dim) 55%,var(--txt)) }
+.credit::after { content:""; display:block; width:28px; height:2px; margin:clamp(20px,3.6dvh,36px) auto 0; background:var(--cyan) }
 .d-fore>.credit { margin:auto }
 .end-scroll .credit { width:100% }
 body:has(.credit:not([hidden])) :is(#glitch,#far,#mid,#crt,#telemetry) { display:none }
 @media (display-mode:standalone) {
   #hud { top:var(--top) }
-  .ios-chip { display:none }
+  #fs-guide { display:none }
   [data-scene="open"] .fp-tag { display:none }
 }
 @media (forced-colors:active) {
@@ -837,4 +839,131 @@ body:has(.credit:not([hidden])) :is(#glitch,#far,#mid,#crt,#telemetry) { display
   .ch.pre { visibility:visible }
   .cur { opacity:1 }
   body:has(.lockon--locked) #telemetry::after { display:none }
+}
+
+/* ===================================================================== §21.1 THE CITY (far layer) */
+#fx-city { display:none; width:100%; height:100%; contain:strict }
+.city #fx-city { display:block }
+.city #fx-scene,.city #far-fallback { display:none!important }
+.city #far { opacity:.92; filter:blur(.7px) }                         /* static: never animated */
+/* Grain + vignette: static, always on. The corners fall away; text in the middle stays clean. */
+.city .vig { background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgb(3 6 9 / .5) 74%,rgb(3 6 9 / .94) 100%) }
+/* Scan sweep: one hard band every ~9s, stepped like hardware. transform only. */
+.city #crt .roll { height:8%; opacity:.42; animation:sweep 9s steps(180,end) infinite;
+  background:linear-gradient(transparent,var(--soft) 92%,rgb(56 240 255 / .5) 92% 100%) }
+@keyframes sweep { 0% { transform:translateY(-100%) } 18%,100% { transform:translateY(1300%) } }
+
+/* ======================================================= §15/§21.2 COLD OPEN: stream, then board */
+/* One column. All four groups. The board owns the space between the HUD and the caption, exactly. */
+.scene-open { inset:var(--start) var(--side) calc(var(--bt) + 112px) }
+.scene-open .d-near { container-type:size; place-items:stretch }
+.scene-open .fp-tag { display:none }
+.scene-open .fp {
+  --fs:clamp(9px,min(2.05cqh,3.35cqw),13px);
+  width:100%; max-width:560px; height:100%; justify-self:center; align-self:stretch;
+  display:flex; flex-direction:column; align-items:stretch; gap:3px; font-size:var(--fs); line-height:1.18; overflow:hidden
+}
+.scene-open .fp .fp__count { flex:none; display:flex; align-items:baseline; gap:.45em; white-space:nowrap;
+  font-size:max(9px,.84em); letter-spacing:.08em; color:var(--txt) }
+.scene-open .fp .fp__count b { color:var(--cyan); font-size:1.4em; letter-spacing:.02em; min-width:2ch }
+.scene-open .fp .fp__head { flex:none; font-size:max(9px,.84em); padding-block:0 }
+.scene-open .fp .fp__head .fp__val--alarm { padding:.3em .5em }
+.scene-open .fp .fp-rows { flex:1 1 0; min-height:0; width:100%; display:flex; flex-direction:column; gap:3px }
+.scene-open .fp .fp__group { flex:var(--n,4) 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden }
+.scene-open .fp .fp__group.pre,.scene-open .fp .fp__row.pre { visibility:hidden; animation:none }
+.scene-open .fp .fp__title { flex:none; padding:.2em 6px; font-size:max(9px,.8em); line-height:1.2 }
+.scene-open .fp .fp__group>ul { flex:1 1 auto; min-height:0; display:grid; grid-auto-rows:minmax(0,1fr) }
+.scene-open .fp .fp__row { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:10px;
+  min-height:0; padding:0 6px; font-size:1em; line-height:1.18; border-bottom:1px solid var(--rule) }
+.scene-open .fp .fp__row:last-child { border-bottom:0 }
+.scene-open .fp .fp__key { font-size:.86em }
+.scene-open .fp .fp__val { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.scene-open .fp .fp__foot { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px;
+  padding:.35em 7px; font-size:max(9px,.8em); line-height:1.25 }
+.scene-open .fp .fp__foot>:not(canvas) { grid-column:1; display:block; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.scene-open .fp .fp__id { font-size:clamp(17px,2.3em,32px); line-height:1.08; letter-spacing:.12em }
+.scene-open .fp .fp__entropy,.scene-open .fp .fp__unique { margin:0; font-size:1em; letter-spacing:.02em }
+.scene-open .fp .fp-print { position:static; grid-column:2; grid-row:1/span 4; width:clamp(38px,4.6em,68px); height:clamp(38px,4.6em,68px); margin:0; opacity:.85 }
+/* The collection stream: staggered columns, scroll-free. New rows push old ones out of the top. */
+.fp-stream { flex:1 1 0; min-height:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 8px;
+  overflow:hidden; contain:paint; border-block:1px solid var(--line); background:rgb(4 7 10 / .9) }
+.fp-stream__col { display:flex; flex-direction:column; justify-content:flex-end; min-width:0; overflow:hidden }
+.fp-stream__col:nth-child(2) { padding-bottom:.9em }
+.fp-stream__col:nth-child(3) { padding-bottom:1.8em }
+.fp-stream__row { flex:none; min-width:0; padding:.22em 0 .3em; border-bottom:1px solid var(--rule); animation:register 85ms linear both }
+.fp-stream__row>span { display:block; white-space:nowrap; overflow:hidden }
+.fp-stream__row .k { font-size:max(8px,.72em); letter-spacing:.06em; color:var(--key) }
+.fp-stream__row .v { font-size:max(9px,.9em); color:var(--cyan); text-align:left; text-overflow:ellipsis }
+.fp-stream--condense { animation:condense 150ms steps(3,end) forwards; transform-origin:50% 0 }
+@keyframes condense { to { transform:scaleY(.03) } }
+@media (max-width:359px) {
+  .fp-stream { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .scene-open .fp .fp__row { gap:6px; padding-inline:4px }
+}
+@media (max-height:720px) {
+  .scene-open { inset:calc(var(--top) + 62px) var(--side) calc(var(--bt) + 84px) }
+  [data-scene="open"] #telemetry { display:none }
+}
+/* Short phones (320×568 class): tighter leading, and the fingerprint footer on two lines. */
+@media (max-height:620px) {
+  .scene-open { inset:calc(var(--top) + 56px) var(--side) calc(var(--bt) + 78px) }
+  .scene-open .fp,.scene-open .fp .fp-rows { gap:2px }
+  .scene-open .fp .fp__row { line-height:1.06 }
+  .scene-open .fp .fp__title { padding-block:0; line-height:1.12 }
+  .scene-open .fp .fp__head .fp__val--alarm { padding:.15em .4em }
+  .scene-open .fp .fp__foot { grid-template-columns:max-content minmax(0,1fr) auto; column-gap:6px; padding-block:.2em; line-height:1.15 }
+  .scene-open .fp .fp__foot>.fp__label { grid-area:1/1 }
+  .scene-open .fp .fp__foot>.fp__id { grid-area:1/2; font-size:15px; letter-spacing:.1em }
+  .scene-open .fp .fp__foot>.fp__entropy { grid-area:2/1/3/3 }
+  .scene-open .fp .fp__foot>.fp__unique { grid-area:3/1/4/3 }
+  .scene-open .fp .fp-print { grid-area:1/3/4/4; width:32px; height:32px }
+}
+@media (max-height:500px) {
+  .scene-open { inset:calc(var(--top) + 58px) var(--side) calc(var(--bt) + 60px) }
+  .scene-open .fp .fp-rows { display:grid; grid-template-columns:1fr 1fr }
+}
+
+/* ============================================================ §19/§20 VENUE: a register, slammed in */
+.venue {
+  --confirmation:var(--cyan);
+  width:min(100%,480px); background:var(--ink); color:var(--txt);
+  border:2px solid color-mix(in srgb,var(--txt) 70%,var(--dim)); border-left:8px solid var(--confirmation);
+  box-shadow:0 0 0 1px var(--ink),0 0 0 4px var(--line);
+  animation:venue-snap 120ms steps(3,end) both
+}
+@keyframes venue-snap { from { clip-path:inset(0 0 100% 0) } to { clip-path:inset(0) } }
+.venue__head { padding:7px 12px; font-size:clamp(10px,2.9vw,12px); letter-spacing:.24em; border-bottom:2px solid var(--line); -webkit-text-fill-color:currentColor; background:var(--panel2); color:var(--confirmation) }
+.venue__name {
+  padding:clamp(14px,3dvh,30px) 12px 4px; font-weight:800; letter-spacing:-.02em; line-height:1; white-space:nowrap; color:var(--txt);
+  font-size:clamp(24px,min(calc((100vw - 2 * var(--side) - 34px) / 9.4),50px),64px)
+}
+.venue__sub { padding:4px 12px clamp(14px,3dvh,28px); font-size:clamp(10px,3vw,14px); letter-spacing:.14em; text-transform:uppercase; color:var(--txt) }
+.venue__row { padding:8px 12px; border-top:2px solid var(--line); font-size:clamp(11px,3.2vw,15px); letter-spacing:.08em }
+.venue__row--source { border-top-style:dashed; color:var(--warn) }
+.venue__row--source>:only-child { color:var(--warn); text-align:left; letter-spacing:.12em; font-weight:700 }
+.ask-vis>.venue { align-self:center }
+/* The assertion replaces the prompt. One red rule: this is the danger. */
+.statement--assert { border-block-color:var(--txt) }
+.statement--assert::before { background:var(--alarm); width:22% }
+.ask-geo .ask-q { display:none }
+
+/* ================================================================= §16 the location node, not asked */
+.why__node--unasked { border-style:dashed; color:var(--txt) }
+.why__node--unasked small { display:block; margin-top:3px; padding-inline:2px; font-size:max(8px,.62em); line-height:1.15; letter-spacing:.05em; color:var(--warn) }
+.taken,.taken b { color:var(--warn) }
+
+/* ======================================================= full screen: a system notice, said once */
+#fs-guide {
+  position:absolute; z-index:12; top:calc(var(--top) + 80px); left:var(--side); right:var(--side); max-width:28rem; margin-inline:auto;
+  display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 4px 6px 10px;
+  background:#000; color:var(--txt); border:1px solid rgb(201 226 226 / .24); border-left:2px solid var(--cyan);
+  font-size:clamp(9.5px,2.7vw,11px); line-height:1.3; letter-spacing:.07em; text-transform:uppercase; pointer-events:auto
+}
+#fs-guide b { display:block; font-weight:700; letter-spacing:.09em }
+#fs-guide p { margin-top:2px; color:color-mix(in srgb,var(--dim) 50%,var(--txt)); text-transform:none; letter-spacing:.03em }
+#fs-guide button { flex:none; min-width:44px; min-height:44px; border:0; border-left:1px solid var(--line); background:none; color:var(--cyan); font-size:18px }
+[data-scene="gate"] #fs-guide,.has-choices #fs-guide { display:none }
+@media (prefers-reduced-motion:reduce) {
+  .city #crt .roll { display:none }
+  .fp-stream--condense,.venue { animation:none!important }
 }

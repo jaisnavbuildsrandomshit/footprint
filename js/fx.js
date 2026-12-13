@@ -7,6 +7,7 @@ export function setReducedMotion(on) {
   RM = !!on;
   Rain.on(Rain.wanted);
   Chatter.density(DEN);
+  Watcher.sync();
 }
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -463,6 +464,50 @@ function telemetry() {
   };
 }
 
+/* --------------------------------------------------------------- Watcher */
+// §21.1: the machine looking back. A reticle that hard-cuts between positions at the screen
+// edges (never the centre third, where text lands), dragging two full-frame hairlines with it.
+// setTimeout, not rAF: it moves a few times a minute. Transform only, no easing, no red.
+// Decorative DOM lives on <body>, outside the markup shell. It names nodes, never the viewer.
+export const Watcher = (() => {
+  let el = null, ret = null, tag = null, timer = 0, on = false;
+  const WORDS = ['INDEXED', 'LINKED', 'OBSERVED', 'CORRELATED', 'QUEUED', 'MATCHED', 'RESOLVED'];
+  function build() {
+    el = document.createElement('div');
+    el.id = 'watch';
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<i class="w-h"></i><i class="w-v"></i><div class="w-ret"><b></b><span></span></div>';
+    document.body.append(el);
+    ret = el.querySelector('.w-ret'); tag = el.querySelector('span');
+  }
+  function jump() {
+    if (!el || document.hidden) return;
+    const left = Math.random() < 0.5;
+    const x = Math.round(innerWidth * (left ? rnd(0.08, 0.27) : rnd(0.73, 0.92)));
+    const y = Math.round(innerHeight * rnd(0.2, 0.8));
+    el.style.setProperty('--wx', `${x}px`);
+    el.style.setProperty('--wy', `${y}px`);
+    el.classList.toggle('w-l', !left);           // label always points inward
+    tag.textContent = `NODE ${hash(`${x}/${y}/${performance.now() | 0}`).toString(16).toUpperCase().slice(0, 4)} · ${WORDS[Math.random() * WORDS.length | 0]}`;
+    try { ret.animate([{ opacity: 1 }, { opacity: 0.6 }], { duration: 260, easing: 'steps(2,end)' }); } catch { /* decorative */ }
+  }
+  function loop() {
+    clearTimeout(timer);
+    if (!on) return;
+    jump();
+    timer = setTimeout(loop, rnd(1700, 4200) * (1.35 - Math.min(DEN, 1) * 0.6));
+  }
+  return {
+    sync() {
+      const want = DEN > 0.05 && !RM;
+      if (want === on) return;
+      on = want;
+      if (on) { if (!el) build(); el.hidden = false; loop(); }
+      else { clearTimeout(timer); if (el) el.hidden = true; }
+    },
+  };
+})();
+
 /* --------------------------------------------------------------- Density */
 // One dial for the whole piece. The engine drives it per scene; every system reads it.
 let DEN = 0;
@@ -471,6 +516,7 @@ export function setDensity(d, { snap = false } = {}) {
   Scene3D.set({ density: DEN, snap });
   Rain.density(DEN);
   Chatter.density(DEN);
+  Watcher.sync();
   const b = document.body;
   b.style.setProperty('--den', DEN.toFixed(2));
   b.dataset.den = DEN < 0.1 ? '0' : DEN < 0.45 ? '1' : DEN < 0.9 ? '2' : '3';

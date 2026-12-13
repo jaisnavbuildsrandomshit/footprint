@@ -915,9 +915,60 @@ This supersedes the location permission ask entirely. **`navigator.geolocation` 
 
 **Ripple effects, all of which must be corrected:** there are now **two** real permission asks (camera, microphone), so every counter, the `DECLINED n/N` denominator, the corruption maths and the FOOTPRINT percentage division must reflect two. The §16 correlation chain still shows three nodes, with the location node marked `NO PERMISSION ASKED` — the fact that one of the three needed nothing from you is now the strongest line in that section. Any copy claiming "three permissions" is wrong and must change.
 
+### 21. AMBIENT DREAD — the background, and being scarier
+
+The user's instruction, verbatim: **"i want the background to be cooler and make it more watchdogs inspired, more scary, show them the maximum amount of info you can get."**
+
+Two halves: the *environment* gets richer and colder, and the *opening* collects far more.
+
+#### 21.1 The background — a living city, not a texture
+
+The backdrop must read as **a machine looking at a city and at you simultaneously**, in the genre language of street-tech surveillance: corporate-clean data over grime.
+
+Layers, far to near, all cheap enough for 60fps:
+
+1. **City topology** — a very dark isometric street/block grid that drifts and breathes slowly, with occasional **network links** snapping between nodes as hairlines that flash and vanish.
+2. **Traffic** — small dots moving along the grid lines at constant speed, no easing, dim cyan, low contrast. Never in the centre third where text lands.
+3. **Feed tiles** — 3–4 tiny CCTV rectangles in the far layer, mostly noise, one of them occasionally resolving for a moment before collapsing back. They must never show a real person or a real scene: pure generated static and wireframe silhouettes.
+4. **Packet stream** — a thin vertical strip of hex that scrolls at a constant rate at one edge.
+5. **Scan sweep** — a single hard-edged band crossing the full frame every ~9s, low opacity, `steps()` timing so it stutters like hardware.
+6. **Grain + vignette** — static, low, always on. The vignette must be strong: the edges of the screen should feel like they are falling away.
+
+**Colour:** near-black ground, cyan as the system colour, **alarm red reserved exclusively for danger and withheld data.** If red is everywhere it means nothing; by the reveal, red should have appeared fewer than a dozen times in the whole film.
+
+**Dread comes from restraint, not volume.** The scariest version of this is *quiet*: long holds, hard cuts, a background that keeps moving while nothing else does, and sudden complete silence where the score drops out. No easing anywhere. Nothing bounces. Nothing is friendly.
+
+#### 21.2 Maximum collection — the opening
+
+Collect **everything a browser will give up without a single permission**, and show it. This is the opening argument: no prompt was answered, and the page still has a file on you.
+
+Add to the fingerprint board (§15), all genuinely read, all `—` when unavailable:
+
+- **UA / browser:** full `userAgent` string (truncated), `userAgentData` brands + platform + version, `navigator.vendor`, `appVersion`, `oscpu` if present
+- **Hardware:** `hardwareConcurrency`, `deviceMemory`, `maxTouchPoints`, `WebGL` vendor + renderer (unmasked), WebGL `MAX_TEXTURE_SIZE`, WebGL extension count, `screen.width/height/availWidth/availHeight`, `devicePixelRatio`, `colorDepth`, `pixelDepth`, `orientation`
+- **Graphics fingerprint:** a **canvas render hash** — draw fixed text and shapes to an offscreen canvas, hash the pixel data, print the first 8 hex chars. This is a real, well-known tracking technique and it is the most unnerving true item on the board
+- **Locale/time:** timezone, UTC offset, `navigator.languages` joined, locale, 12/24-hour
+- **Network:** `connection.effectiveType`, `downlink`, `rtt`, `saveData`
+- **Power:** battery level, charging state, **charging time remaining** and **discharge time** when exposed
+- **Media:** counts of audio/video input and output devices, plus **supported codec list** from `MediaRecorder.isTypeSupported` (report how many of ~10 are supported) — never the device labels
+- **Environment:** `screen` vs window size, scrollbar width proxy, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `doNotTrack`, `cookieEnabled`, storage estimate (`navigator.storage.estimate()` — quota only, no usage detail), `Intl` resolved locale
+- **Permissions API:** `navigator.permissions.query` for `geolocation`, `camera`, `microphone`, `notifications` — reading a **state** is not a request and shows no prompt. Print `PROMPT` / `GRANTED` / `DENIED` per row. This is true and it is the single best line on the board: *the page knows what you are about to say yes to.*
+
+**Layout — it will not fit as a static grid, so do not try.** Build a **collection stream**: rows cascade in fast (3 staggered columns on a phone, 2 on 320px), scroll-free, filling the screen for ~4s, then the stream *condenses* into the ordered four-group board. Above the board a single counter, live:
+
+```
+<n> FIELDS READ · 0 PERMISSIONS GRANTED
+```
+
+If a field cannot be read, it does not appear in the stream — the counter counts only what was actually read. Never inflate it.
+
+**Hard rules:** every value is read from the device. Nothing is requested, nothing is stored, nothing is sent. No canvas value is ever uploaded — it is hashed locally and shown. The `· DERIVED` and "estimate" labels stay on anything inferred.
+
 ---
 
 ## 10. TONE GUARDRAILS FOR ALL COPY
+
+
 
 
 

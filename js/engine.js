@@ -21,7 +21,8 @@ const VENUE = {
   campus: 'SP JAIN GLOBAL SCHOOL OF MANAGEMENT',
   city: 'Mumbai',
   floor: '05',
-  // Exact venue pin. Replace it here, or pass ?venue=<lat>,<lon>.
+  // Exact venue pin. Replace it here, or pass ?venue=<lat>,<lon>. It is preloaded, never derived:
+  // the page has no location fix to compare it with, so it never prints a distance.
   lat: 19.0398444,
   lon: 72.8791687,
 };
@@ -29,18 +30,12 @@ function parseVenuePin(value) {
   const parts = value?.split(',');
   if (parts?.length !== 2 || parts.some((p) => !p.trim())) return null;
   const [lat, lon] = parts.map(Number);
-  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
 }
 const venueOverride = parseVenuePin(Q.get('venue'));
-const venuePin = venueOverride || VENUE;
-
-function distanceToVenue(lat, lon) {
-  if (![lat, lon, venuePin.lat, venuePin.lon].every(Number.isFinite)) return null;
-  const radians = (degrees) => degrees * Math.PI / 180;
-  const dLat = radians(venuePin.lat - lat), dLon = radians(venuePin.lon - lon);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(lat)) * Math.cos(radians(venuePin.lat)) * Math.sin(dLon / 2) ** 2;
-  return 2 * 6371008.8 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, a))));
-}
+VENUE.pin = venueOverride || { lat: VENUE.lat, lon: VENUE.lon };
+// Two real asks: camera and microphone. Location is taken without one.
+const ASKS = 2;
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)');
 let RM = mqRM.matches;
 const UA = navigator.userAgent;
@@ -141,18 +136,23 @@ const frames = (n) => new Promise((r) => { const s = () => (--n <= 0 ? r() : req
 
 /* ---------------------------------------------------------------- state */
 const S = {
-  grant: { geo: false, cam: false, mic: false },
-  asked: { geo: false, cam: false, mic: false },
-  declined: 0, ipPending: false, running: false, scene: 'gate',
+  grant: { cam: false, mic: false },
+  asked: { cam: false, mic: false },
+  located: false, declined: 0, running: false, scene: 'gate',
 };
-const grants = () => (S.grant.geo ? 1 : 0) + (S.grant.cam ? 1 : 0) + (S.grant.mic ? 1 : 0);
-const footprint = () => 12 + (S.grant.geo ? 24 : 0) + (S.grant.cam ? 28 : 0) + (S.grant.mic ? 32 : 0);
+const grants = () => (S.grant.cam ? 1 : 0) + (S.grant.mic ? 1 : 0);
+// Location adds to the footprint without being granted: that is the point of the location beat.
+const footprint = () => 12 + (S.located ? 24 : 0) + (S.grant.cam ? 28 : 0) + (S.grant.mic ? 32 : 0);
+// corruption = grants / ASKS. Six type layers, three per grant (see Narr below).
+const corruptLevel = () => [0, 2, 3][grants()] ?? 3;
 function resetState() {
-  S.grant = { geo: false, cam: false, mic: false };
-  S.asked = { geo: false, cam: false, mic: false };
+  S.grant = { cam: false, mic: false };
+  S.asked = { cam: false, mic: false };
+  S.located = false;
   S.declined = 0;
   updateChips(); heat();
 }
+function locate() { S.located = true; updateChips(); }
 function record(kind, allowed) {
   S.asked[kind] = true;
   S.grant[kind] = !!allowed;
@@ -161,13 +161,13 @@ function record(kind, allowed) {
 }
 function updateChips() {
   D.foot.textContent = `FOOTPRINT ${String(footprint()).padStart(2, '0')}%`;
-  D.declined.textContent = `DECLINED ${S.declined}/3`;
+  D.declined.textContent = `DECLINED ${S.declined}/${ASKS}`;
 }
 function heat() {
   const g = grants();
-  body.dataset.heat = String(g);        // corruption = g / 3; the whole page reads it
-  FX.Glitch.ambient(D.cue.classList.contains('on') && Narr.level === 0 ? 0 : g);
-  FX.Scene3D.set({ heat: g / 3 });
+  body.dataset.heat = String(g);        // corruption = g / ASKS; the whole page reads it
+  FX.Glitch.ambient(D.cue.classList.contains('on') && Narr.level === 0 ? 0 : corruptLevel());
+  FX.Scene3D.set({ heat: g / ASKS });
 }
 
 /* --------------------------------------------------------------- moods */
@@ -188,10 +188,10 @@ function hud(mode) { body.dataset.hud = mode; }
 // The text is the only narrator. A cue reveals its line, then holds it for its full read time:
 // max(2200ms, chars × 55ms), long enough to read twice. Nothing waits on audio, ever.
 //
-// "Clean, then wrong" (spec §4). Six corruption layers, two per granted permission:
-//   1 grant  -> L1 chromate (CSS)           + L2 glyph hold/flicker (JS)
-//   2 grants -> L3 per-char jitter ±1px (CSS) + L4 ▓ ░ █ ┼ substitution ~200ms (JS)
-//   3 grants -> L5 baseline drop / uneven tracking (static) + L6 masked 3px slices (JS + CSS)
+// "Clean, then wrong" (spec §4). Six corruption layers over the two real asks, three per grant.
+// The render level is corruptLevel(): 0 grants -> 0, 1 grant -> 2, 2 grants -> 3.
+//   level 2 -> L1 chromate (CSS) + L2 glyph hold/flicker (JS) + L3 jitter ±1px (CSS) + L4 ▓ ░ █ ┼ (JS)
+//   level 3 -> adds L5 baseline drop / uneven tracking (static) + L6 masked 3px slices (JS + CSS)
 // *.deny and rev.* cues force level 0. The ALLOW/REFUSE buttons live outside this and never corrupt.
 const readTime = (text) => Math.max(2200, text.length * 55);
 const holdText = (text) => guard(sleepRaw(readTime(text)));
@@ -283,7 +283,7 @@ async function cue(id, { pos = 'low', keep = false, text: override = null, duck 
   if (my !== epoch) throw ABORT;
   await guard(whenVisible());
   const clean = NEVER_CORRUPT.has(id) || id.endsWith('.deny') || id.startsWith('rev.');
-  const level = clean || RM ? 0 : grants();
+  const level = clean || RM ? 0 : corruptLevel();
   duck = duck && !Live.micSilenced;                         // never duck around a sting (they compose badly)
   if (duck) sfx('duck', true);
   FX.setHush(true);                                         // the tunnel backs off, resentfully
@@ -406,7 +406,10 @@ const isFS = () => !!(document.fullscreenElement || document.webkitFullscreenEle
 const canRequestFS = () => fsSupported && !STANDALONE
   && !(EMBEDDED && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) === false);
 let fsPromise = Promise.resolve(false);
-let fsPending = false, fsRefused = false, lastFSRequest = -Infinity;
+let fsPending = false, lastFSRequest = -Infinity;
+// Never trust the return value: Safari's webkitRequestFullscreen returns undefined, and some
+// browsers resolve before the change lands. Success = a fullscreenchange, or isFS() ~500ms later.
+// Must be called synchronously inside a trusted gesture handler.
 function requestFS() {
   if (isFS()) return Promise.resolve(true);
   if (!canRequestFS() || document.hidden) return Promise.resolve(false);
@@ -414,7 +417,6 @@ function requestFS() {
   if (fsPending || now - lastFSRequest < 600) return fsPromise;
   lastFSRequest = now;
   fsPending = true;
-  fsRefused = false;
   fsPromise = new Promise((resolve) => {
     const changes = ['fullscreenchange', 'webkitfullscreenchange'];
     const errors = ['fullscreenerror', 'webkitfullscreenerror'];
@@ -424,49 +426,47 @@ function requestFS() {
       settled = true;
       clearTimeout(timer);
       for (const name of changes) document.removeEventListener(name, checkEntered);
-      for (const name of errors) document.removeEventListener(name, refused);
+      for (const name of errors) document.removeEventListener(name, checkEntered);
       fsPending = false;
       resolve(entered);
     };
     const checkEntered = () => { if (isFS()) finish(true); };
-    const refused = () => {
-      if (settled) return;
-      fsRefused = true;
-      checkEntered();
-    };
     const timer = setTimeout(() => finish(isFS()), 500);
     for (const name of changes) document.addEventListener(name, checkEntered);
-    for (const name of errors) document.addEventListener(name, refused);
+    for (const name of errors) document.addEventListener(name, checkEntered);
     try {
       // WebKit's prefixed method takes no options and can return nothing at all.
       const result = standardFS ? fsRoot.requestFullscreen({ navigationUI: 'hide' }) : fsRoot.webkitRequestFullscreen();
-      lockPortrait();
-      Promise.resolve(result).then(checkEntered, refused);
-    } catch { refused(); }
+      lockPortrait();                                  // same gesture, not in .then()
+      if (result && typeof result.then === 'function') result.then(checkEntered, () => {});
+    } catch { /* refused: the 500ms re-check settles it */ }
   });
   return fsPromise;
 }
-const reportFSRefusal = () => fsRefused && !isFS() && !IOS && !IN_APP && !EMBEDDED && !STANDALONE;
+// iPhone Safari has no element fullscreen at all; in-app webviews block it. Say so once, plainly.
 const fsGuide = $('#fs-guide');
-let fsGuideShown = false;
+let fsGuideShown = false, fsGuideTimer = 0;
+function hideFSGuide() { clearTimeout(fsGuideTimer); fsGuide.hidden = true; }
 function showFSGuide() {
-  if (fsGuideShown || isFS() || STANDALONE) return;
-  const needsHomeScreen = IOS && (navigator.standalone === false || !fsSupported);
+  if (fsGuideShown || isFS() || STANDALONE || EMBEDDED) return;
+  const needsHomeScreen = IOS && !fsSupported;
   if (!IN_APP && !needsHomeScreen) return;
   fsGuideShown = true;
   $('#fs-guide-title').textContent = IN_APP ? 'OPEN IN SAFARI / CHROME FOR FULL SCREEN' : 'FULL SCREEN NEEDS HOME SCREEN';
   const detail = $('#fs-guide-detail');
-  detail.textContent = IN_APP ? '' : 'Share → Add to Home Screen. Then open it from there.';
-  detail.hidden = IN_APP;
+  detail.textContent = IN_APP ? 'Menu → Open in browser.' : 'Share → Add to Home Screen.';
+  detail.hidden = false;
   fsGuide.hidden = false;
+  fsGuideTimer = setTimeout(hideFSGuide, 12000);
 }
-$('#fs-guide-dismiss').addEventListener('click', () => { fsGuide.hidden = true; });
+$('#fs-guide-dismiss').addEventListener('click', hideFSGuide);
 
 function retryFSOnGesture(e) {
-  if (!started || !e.isTrusted || isFS() || e.target.closest?.('#btn-fs, #fs-guide')) return;
+  if (!started || !e.isTrusted || isFS() || STANDALONE || e.target.closest?.('#btn-fs, #fs-guide, [data-no-fs]')) return;
   // Controls get their own click first, so a retry cannot consume an Allow or Share gesture.
   if (e.type === 'pointerup' && (e.button !== 0 || !e.isPrimary || e.target.closest?.('button, a, input, select, textarea, [role="button"]'))) return;
   quiet(requestFS());
+  if (IOS) window.scrollTo(0, 1);                      // legacy iOS address-bar collapse
 }
 addEventListener('pointerup', retryFSOnGesture);
 addEventListener('click', retryFSOnGesture);
@@ -500,7 +500,7 @@ function wakeOff() {
 function onFSChange() {
   body.classList.toggle('fs', isFS());
   D.fs.hidden = !isFS() && !canRequestFS();
-  if (isFS()) fsGuide.hidden = true;
+  if (isFS()) { hideFSGuide(); lockPortrait(); }       // the lock only takes once fullscreen is real
   D.fs.setAttribute('aria-label', isFS() ? 'Exit full screen' : 'Enter full screen');
   D.fs.textContent = isFS() ? '⤢' : '⤡';
   requestAnimationFrame(() => { FX.Scene3D.resize(); FX.Rain.resize(); });
@@ -543,12 +543,11 @@ function release({ keepMicSilent = false } = {}) {
 }
 
 /* ------------------------------------------------------------- permissions */
-// THE ONLY CALL SITES of geolocation / getUserMedia in the whole project.
+// THE ONLY CALL SITE of getUserMedia in the whole project. There is no location request at all.
 // Perm.start() is invoked only from onAllowTap(), i.e. inside the ALLOW click handler.
 const Perm = {
   start(kind) {
     if (F.safe) return simulate();                    // ?safe=1: never touches a real API
-    if (kind === 'geo') return geoRequest();
     if (kind === 'cam') return mediaRequest({ video: { facingMode: 'user' } });
     if (kind === 'mic') {
       const actx = analysisContext();                 // created inside the tap so iOS lets it run
@@ -575,30 +574,6 @@ function analysisContext() {
 }
 function simulate() {
   return sleepRaw(F.speed ? 50 : 900).then(() => ({ ok: true, simulated: true }));
-}
-function geoRequest() {
-  return new Promise((res) => {
-    if (!window.isSecureContext) return res({ ok: false, reason: 'insecure' });
-    if (!('geolocation' in navigator)) return res({ ok: false, reason: 'unsupported' });
-    const tok = Live.token;
-    let done = false, to = 0;
-    const fin = (r) => { if (done) return; done = true; clearTimeout(to); res(r); };
-    to = setTimeout(() => fin({ ok: false, reason: 'nohandshake' }), 20000);
-    try {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          // Only the scene receives the fix, already rounded for display. No global copy.
-          if (tok !== Live.token) return fin({ ok: false, reason: 'released' });
-          if (!pos?.coords) return fin({ ok: false, reason: 'unavailable' });
-          const { latitude, longitude, accuracy, altitude, heading, speed } = pos.coords;
-          const coord = (n) => Number.isFinite(n) ? n.toFixed(4) : null;
-          fin({ ok: true, latitude: coord(latitude), longitude: coord(longitude),
-            accuracy, altitude, heading, speed, timestamp: pos.timestamp, venueDistance: distanceToVenue(latitude, longitude) });
-        },
-        (err) => fin({ ok: false, reason: err?.code === 1 ? 'os' : 'unavailable' }),
-        { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 });
-    } catch { fin({ ok: false, reason: 'unsupported' }); }
-  });
 }
 function mediaRequest(constraints) {
   return new Promise((res) => {
@@ -760,21 +735,6 @@ function localClock() {
   const pad = (n) => String(n).padStart(2, '0');
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} UTC${offset < 0 ? '−' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
 }
-function gpuName() {
-  const active = FX.Scene3D.ok;
-  let r;
-  try {
-    const canvas = active ? D.scene3d : document.createElement('canvas');
-    const gl = canvas.getContext('webgl');
-    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
-    if (ext) r = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
-    if (!active) gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  } catch { /* unmasked renderer not exposed */ }
-  if (!r) return undefined;
-  const m = r.match(/^ANGLE \(([^,]+),\s*([^,(]+)/);
-  const cleaned = (m?.[2] || r).replace(/\s*(Direct3D|OpenGL|Vulkan|Metal).*$/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim();
-  return cleaned || r.match(/\bSwiftShader\b/i)?.[0] || r.trim();
-}
 async function optionalRead(read) {
   let timer;
   try {
@@ -807,43 +767,161 @@ function networkText(c) {
   return [c?.effectiveType?.toUpperCase(), Number.isFinite(c?.downlink) ? `${c.downlink} Mbps` : '',
     Number.isFinite(c?.rtt) ? `${c.rtt} ms` : ''].filter(Boolean).join(' · ');
 }
-const hexHash = (s) => FX.hash(s).toString(16).toUpperCase().padStart(8, '0');
-let address;
-function fabricatedIP() {
-  if (!address) {
-    const hash = FX.hash([UA, screen.width, screen.height, timeZone(), navigator.language].join('|'));
-    const publicOctets = [23, 31, 45, 51, 66, 72, 82, 86, 95, 104, 109, 125, 136, 145, 151, 162, 177, 184, 199, 211];
-    address = [publicOctets[(hash >>> 24) % publicOctets.length], (hash >>> 16) & 255, (hash >>> 8) & 255, 1 + (hash & 255) % 254].join('.');
-  }
-  return address;
+// Small deterministic string hash (FNV-1a), local so the board never depends on another module.
+function hash32(s) {
+  let x = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193); }
+  return x >>> 0;
 }
+const hexHash = (s) => hash32(String(s)).toString(16).toUpperCase().padStart(8, '0');
+// WebGL facts any page can read: unmasked vendor/renderer, limits, extension count.
+function glInfo() {
+  const out = {};
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (!gl) return out;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    out.vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    out.rawRenderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    out.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    out.ext = gl.getSupportedExtensions()?.length;
+    out.version = gl.getParameter(gl.VERSION);
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { /* not exposed */ }
+  const r = out.rawRenderer;
+  if (r) {
+    const m = r.match(/^ANGLE \(([^,]+),\s*([^,(]+)/);
+    out.renderer = (m?.[2] || r).replace(/\s*(Direct3D|OpenGL|Vulkan|Metal).*$/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim()
+      || r.match(/\bSwiftShader\b/i)?.[0] || r.trim();
+    if (m && !out.vendor?.trim()) out.vendor = m[1];
+  }
+  return out;
+}
+// A canvas render hash: fixed text and shapes, drawn offscreen, pixels hashed here, 8 hex chars shown.
+// A real tracking technique. The pixels never leave this function; only the hash is displayed.
+function canvasHash() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 60;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    if (!x) return undefined;
+    x.textBaseline = 'alphabetic';
+    x.fillStyle = '#f60'; x.fillRect(100, 1, 62, 20);
+    x.fillStyle = '#069'; x.font = '15px Arial, sans-serif'; x.fillText('THE FOOTPRINT 0x4A1F, ¿ÿ', 2, 18);
+    x.fillStyle = 'rgba(102,204,0,0.7)'; x.font = '17px Georgia, serif'; x.fillText('Cwm fjordbank glyphs vext quiz', 4, 42);
+    x.globalCompositeOperation = 'multiply';
+    for (const [cx, col] of [[40, '#f0f'], [70, '#0ff'], [55, '#ff0']]) {
+      x.fillStyle = col; x.beginPath(); x.arc(cx, 40, 18, 0, Math.PI * 2); x.closePath(); x.fill();
+    }
+    const px = x.getImageData(0, 0, c.width, c.height).data;
+    let hsh = 0x811c9dc5;
+    for (let i = 0; i < px.length; i++) { hsh ^= px[i]; hsh = Math.imul(hsh, 0x01000193); }
+    c.width = c.height = 0;
+    return (hsh >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  } catch { return undefined; }
+}
+const CODECS = ['video/webm', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm;codecs=av1', 'video/webm;codecs=h264',
+  'video/mp4', 'video/mp4;codecs=avc1', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+function codecCount() {
+  try {
+    if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return undefined;
+    return `${CODECS.filter((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }).length} / ${CODECS.length}`;
+  } catch { return undefined; }
+}
+// Reading a permission STATE is not a request: no prompt, nothing asked. It still tells the page
+// what you are about to say yes to.
+async function permissionStates() {
+  const out = {};
+  if (!navigator.permissions || typeof navigator.permissions.query !== 'function') return out;
+  await Promise.all([['cam', 'camera'], ['mic', 'microphone'], ['loc', 'geolocation'], ['notif', 'notifications']].map(async ([k, name]) => {
+    const st = await optionalRead(() => navigator.permissions.query({ name }));
+    if (st?.state) out[k] = st.state.toUpperCase();
+  }));
+  return out;
+}
+const mq = (q) => { try { return matchMedia(q).matches; } catch { return false; } };
+const mqPick = (pairs) => { for (const [q, label] of pairs) if (mq(q)) return label; return undefined; };
+const mins = (s) => Number.isFinite(s) && s > 0 ? `${Math.round(s / 60)} MIN` : undefined;
+const yesNo = (v) => typeof v === 'boolean' ? (v ? 'YES' : 'NO') : undefined;
+
 async function fingerprint() {
-  const [b, ua, sensors] = await Promise.all([
+  const uad = navigator.userAgentData;
+  const [b, hi, devices, perms, est] = await Promise.all([
     readBattery(),
-    optionalRead(() => navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion'])),
-    optionalRead(async () => {
-      const devices = await navigator.mediaDevices?.enumerateDevices?.();
-      if (!devices) return undefined;
-      const cams = devices.filter((d) => d.kind === 'videoinput').length;
-      const mics = devices.filter((d) => d.kind === 'audioinput').length;
-      return `${cams} CAM · ${mics} MIC`;
-    }),
+    optionalRead(() => uad?.getHighEntropyValues?.(['model', 'platformVersion', 'architecture', 'bitness', 'uaFullVersion', 'fullVersionList'])),
+    optionalRead(() => navigator.mediaDevices?.enumerateDevices?.()),
+    permissionStates(),
+    optionalRead(() => navigator.storage?.estimate?.()),
   ]);
   const zone = timeZone(), dpr = window.devicePixelRatio;
   const lang = navigator.language, langs = navigator.languages?.join(', ');
-  const platform = navigator.userAgentData?.platform || navigator.platform;
-  const os = ua?.platform && ua?.platformVersion ? `${ua.platform} ${ua.platformVersion}` : osFromUA() || platform;
-  const gpu = gpuName(), cores = navigator.hardwareConcurrency, memory = navigator.deviceMemory, touch = navigator.maxTouchPoints;
+  const platform = uad?.platform || navigator.platform;
+  const os = uad?.platform && hi?.platformVersion ? `${uad.platform} ${hi.platformVersion}` : osFromUA() || platform;
+  const gl = glInfo(), canvas = canvasHash();
+  const cores = navigator.hardwareConcurrency, memory = navigator.deviceMemory, touch = navigator.maxTouchPoints;
   const c = navigator.connection;
+  const count = (kind) => devices ? devices.filter((d) => d.kind === kind).length : undefined;
+  const sensors = devices ? `${count('videoinput')} CAM · ${count('audioinput')} MIC` : undefined;
+  let intl = {};
+  try { intl = Intl.DateTimeFormat().resolvedOptions(); } catch { /* ignore */ }
+  const hour12 = (() => {
+    try {
+      const hc = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
+      return hc ? (hc === 'h23' || hc === 'h24' ? '24-HOUR' : '12-HOUR') : undefined;
+    } catch { return undefined; }
+  })();
+  const offset = (() => { const o = -new Date().getTimezoneOffset(); const p = (n) => String(n).padStart(2, '0'); return `UTC${o < 0 ? '−' : '+'}${p(Math.floor(Math.abs(o) / 60))}:${p(Math.abs(o) % 60)}`; })();
+  const brands = uad?.brands?.filter((x) => !/not.?a.?brand/i.test(x.brand)).map((x) => `${x.brand} ${x.version}`).join(' · ');
+  const fullVersion = hi?.fullVersionList?.find((x) => !/not.?a.?brand/i.test(x.brand))?.version || hi?.uaFullVersion;
+  const orient = screen.orientation ? `${screen.orientation.type?.toUpperCase()} ${screen.orientation.angle ?? ''}°`.trim() : undefined;
+  const scrollbar = Math.max(0, innerWidth - document.documentElement.clientWidth);
+  const dnt = navigator.doNotTrack ?? window.doNotTrack;
+  const permRow = (a, b2) => perms[a] || perms[b2] ? `${perms[a] || '—'} / ${perms[b2] || '—'}` : undefined;
+
+  // Everything below is read, not asked. The stream shows only what was actually readable;
+  // the counter counts only those. Order = order of appearance in the stream.
+  const stream = [
+    ['USER AGENT', limit(UA, 64)], ['UA BRANDS', limit(brands, 44)], ['UA PLATFORM', uad?.platform], ['UA MOBILE', yesNo(uad?.mobile)],
+    ['FULL VERSION', fullVersion], ['OS VERSION', hi?.platformVersion], ['ARCH', hi?.architecture ? `${hi.architecture}${hi.bitness ? ` ${hi.bitness}-bit` : ''}` : undefined],
+    ['MODEL', hi?.model || modelFromUA()], ['VENDOR', navigator.vendor], ['APP VERSION', limit(navigator.appVersion, 40)],
+    ['OSCPU', navigator.oscpu], ['PLATFORM', navigator.platform],
+    ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : undefined], ['TOUCH POINTS', touch],
+    ['GL VENDOR', limit(gl.vendor, 32)], ['GL RENDERER', limit(gl.renderer, 32)], ['GL VERSION', limit(gl.version, 24)],
+    ['MAX TEXTURE', gl.maxTex], ['GL EXTENSIONS', gl.ext],
+    ['SCREEN', `${screen.width} × ${screen.height}`], ['AVAILABLE', `${screen.availWidth} × ${screen.availHeight}`],
+    ['WINDOW', `${innerWidth} × ${innerHeight}`], ['DPR', dpr], ['COLOUR DEPTH', screen.colorDepth], ['PIXEL DEPTH', screen.pixelDepth],
+    ['ORIENTATION', orient], ['SCROLLBAR', `${scrollbar} PX`],
+    ['CANVAS HASH', canvas],
+    ['TIMEZONE', zone], ['UTC OFFSET', offset], ['LANGUAGES', limit(langs, 32)], ['LOCALE', intl.locale], ['CLOCK', hour12],
+    ['CALENDAR', intl.calendar?.toUpperCase()], ['NUMERALS', intl.numberingSystem?.toUpperCase()],
+    ['NET TYPE', c?.effectiveType?.toUpperCase()], ['DOWNLINK', Number.isFinite(c?.downlink) ? `${c.downlink} Mbps` : undefined],
+    ['RTT', Number.isFinite(c?.rtt) ? `${c.rtt} ms` : undefined], ['SAVE DATA', yesNo(c?.saveData)], ['ONLINE', yesNo(navigator.onLine)],
+    ['BATTERY', b ? `${Math.round(b.level * 100)}%` : undefined], ['CHARGING', b ? yesNo(b.charging) : undefined],
+    ['CHARGE TIME', b?.charging ? mins(b.chargingTime) : undefined], ['DISCHARGE', b && !b.charging ? mins(b.dischargingTime) : undefined],
+    ['VIDEO IN', count('videoinput')], ['AUDIO IN', count('audioinput')], ['AUDIO OUT', count('audiooutput')], ['CODECS', codecCount()],
+    ['COLOUR SCHEME', mqPick([['(prefers-color-scheme: dark)', 'DARK'], ['(prefers-color-scheme: light)', 'LIGHT']])],
+    ['REDUCED MOTION', mqPick([['(prefers-reduced-motion: reduce)', 'REDUCE'], ['(prefers-reduced-motion: no-preference)', 'NO PREFERENCE']])],
+    ['CONTRAST', mqPick([['(prefers-contrast: more)', 'MORE'], ['(prefers-contrast: less)', 'LESS'], ['(prefers-contrast: no-preference)', 'NO PREFERENCE']])],
+    ['GAMUT', mqPick([['(color-gamut: rec2020)', 'REC2020'], ['(color-gamut: p3)', 'P3'], ['(color-gamut: srgb)', 'SRGB']])],
+    ['HDR', mqPick([['(dynamic-range: high)', 'YES'], ['(dynamic-range: standard)', 'NO']])],
+    ['POINTER', mqPick([['(pointer: coarse)', 'COARSE'], ['(pointer: fine)', 'FINE']])],
+    ['DO NOT TRACK', dnt == null ? undefined : dnt === '1' ? 'ON' : 'OFF'], ['COOKIES', yesNo(navigator.cookieEnabled)],
+    ['PDF VIEWER', yesNo(navigator.pdfViewerEnabled)], ['STORAGE QUOTA', Number.isFinite(est?.quota) ? `${(est.quota / 2 ** 30).toFixed(1)} GB` : undefined],
+    ['HISTORY', `${history.length} PAGE${history.length === 1 ? '' : 'S'} THIS TAB`],
+    ['CAMERA STATE', perms.cam], ['MIC STATE', perms.mic], ['LOCATION STATE', perms.loc], ['NOTIFY STATE', perms.notif],
+  ].filter(([, v]) => display(v) !== '—').map(([k, v]) => [k, String(v)]);
+
   const groups = [
     ['YOU', [
       ['REGION', region(zone)], ['LOCALE', lang], ['LANGUAGES', limit(langs, 26)], ['CLOCK', localClock], ['PLATFORM', platform],
     ]],
     ['DEVICE', [
-      ['MODEL', limit(ua?.model || modelFromUA(), 30)], ['SO', os],
+      ['MODEL', limit(hi?.model || modelFromUA(), 30)], ['SO', os],
       ['SCREEN', `${display(screen.width)} × ${display(screen.height)} @ ${display(dpr)}`],
       ['COLOUR', Number.isFinite(screen.colorDepth) ? `${screen.colorDepth}-bit` : null],
-      ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : null], ['GPU', limit(gpu, 26)],
+      ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : null], ['GPU', limit(gl.renderer, 26)],
+      ['CANVAS', canvas],
     ]],
     ['ROOM', [
       ['BATTERY', b ? () => `${Math.round(b.level * 100)}% · ${b.charging ? 'CHARGING' : 'ON BATTERY'}` : null],
@@ -853,15 +931,23 @@ async function fingerprint() {
     ['BEHAVIOUR', [
       ['SCROLL', () => `${Math.round(motion.peak)} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
       ['HESITATION', () => motion.firstTouch == null ? '—' : `${(motion.firstTouch / 1000).toFixed(2)} S`],
+      ['CAM / MIC', permRow('cam', 'mic')], ['LOC / NOTIFY', permRow('loc', 'notif')],
     ]],
   ];
-  const fields = [screen.width, screen.height, dpr, screen.colorDepth, cores, memory, platform, gpu, zone, langs, touch].map(display);
-  const stable = fields.join('|');
+  // Stable identity: the same phone gets the same hash. No canvas pixels, only its hash.
+  const stableFields = [screen.width, screen.height, dpr, screen.colorDepth, cores, memory, platform, gl.rawRenderer, gl.vendor,
+    zone, langs, touch, canvas, gl.maxTex, gl.ext, UA].map(display);
+  const stable = stableFields.join('|');
   const sig = hexHash(stable) + hexHash(`FP|${stable}`).slice(0, 4);
-  const entropy = fields.filter((v) => v !== '—').length; // rough one-bit-per-observed-field estimate
-  const unique = (10 ** Math.round(Math.log10(2 ** entropy))).toLocaleString('en-US');
-  FX.Chatter.seed(sig);
-  return { groups, sig, entropy, unique };
+  // ENTROPY: a rough estimate. Per-field bit weights in the spirit of published browser-fingerprint
+  // studies, counted only for fields that were actually read. Labelled ESTIMATE on screen.
+  const weights = { 'USER AGENT': 10, 'CANVAS HASH': 8, 'GL RENDERER': 6, 'GL VENDOR': 1, 'SCREEN': 4, 'AVAILABLE': 2, 'DPR': 2,
+    'TIMEZONE': 3, 'LANGUAGES': 4, 'CORES': 2, 'MEMORY': 2, 'TOUCH POINTS': 1, 'COLOUR DEPTH': 1, 'GL EXTENSIONS': 2,
+    'MAX TEXTURE': 1, 'CODECS': 1, 'STORAGE QUOTA': 2, 'COLOUR SCHEME': 1, 'MODEL': 3, 'FULL VERSION': 2 };
+  const entropy = stream.reduce((n, [k]) => n + (weights[k] || 0), 0);
+  const unique = 2 ** entropy >= 8e9 ? '8,000,000,000+' : (10 ** Math.max(1, Math.round(Math.log10(2 ** entropy)))).toLocaleString('en-US');
+  try { FX.Chatter.seed(sig); } catch { /* decorative only */ }
+  return { stream, groups, sig, entropy, unique };
 }
 async function priorGrants() {
   if (F.safe) return [];
@@ -901,7 +987,7 @@ function pageURL() {
 async function share() {
   const url = pageURL();
   try {
-    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'Three permissions. Nothing leaves your phone.', url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'Two permissions asked. One place known without asking. Nothing leaves your phone.', url }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('LINK COPIED'); return; } catch { /* no clipboard */ }
   toast(url);
@@ -909,16 +995,16 @@ async function share() {
 
 /* ----------------------------------------------------------------- kit */
 const kit = {
-  h, glow, $, F, S, IOS, venue: VENUE,
+  h, glow, $, F, S, IOS, venue: VENUE, asks: ASKS,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
-  offer, release, silenceForMic, record, grants, footprint, notify, toast, onEnd,
-  fingerprint, priorGrants, fabricatedIP, display, timeZone, live: Live, fx: FX, quiet, guard,
+  offer, release, silenceForMic, record, locate, grants, footprint, notify, toast, onEnd,
+  fingerprint, priorGrants, display, timeZone, live: Live, fx: FX, quiet, guard,
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),
   collapse: (v, snap = false) => FX.Scene3D.set({ collapse: v, snap }),
   fsSettled: () => fsPromise.then(() => isFS() || STANDALONE),
-  reportFSRefusal, share, wakeOff,
+  share, wakeOff,
   replay: () => replay(),
   black: (on) => body.classList.toggle('black', !!on),
   clearCue: () => Narr.clear(),
@@ -989,7 +1075,6 @@ function staticReveal() {
   mood('reveal'); density(0, true);
   fore.append(h('div.end-scroll', null,
     h('p.rv-tag', { text: 'SIMULATION ENDED' }),
-    S.ipPending ? h('p.rv-body', { text: SCRIPT['geo.reveal.2'] }) : null,
     h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
     h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' })));
 }
@@ -1045,7 +1130,7 @@ function presenter() {
         h('li', null, h('b', { text: 'SOUND ON' }), ' — silent switch off, volume up.'),
         h('li', null, h('b', { text: 'DO NOT LOCK THE SCREEN' }), ' — it runs hands-free.'),
         h('li', { class: https || local ? 'ok' : 'bad' }, h('b', { text: 'HTTPS REQUIRED' }),
-          https ? ' — this origin is HTTPS. Camera and mic will work.' : local ? ' — localhost works on this machine only. Phones need HTTPS.' : ' — this origin is NOT HTTPS. Phones will refuse camera, mic and location.')),
+          https ? ' — this origin is HTTPS. Camera and mic will work.' : local ? ' — localhost works on this machine only. Phones need HTTPS.' : ' — this origin is NOT HTTPS. Phones will refuse camera and mic.')),
       h('p.pr-note', { text: 'shortcut: phones connected is not tracked — there is no server, by design.' }),
       h('div.pr-btns', null,
         h('button.pbtn', { type: 'button', onclick: () => play(false), text: 'PLAY ON THIS SCREEN' }),
@@ -1064,7 +1149,6 @@ function testCard() {
   const md = navigator.mediaDevices;
   const rows = [
     ['getUserMedia', yes(md && typeof md.getUserMedia === 'function')],
-    ['geolocation', yes('geolocation' in navigator)],
     ['navigator.permissions', yes(!!(navigator.permissions && navigator.permissions.query))],
     ['Notification (API present; never used)', yes('Notification' in window)],
     ['navigator.wakeLock', yes('wakeLock' in navigator)],
