@@ -929,7 +929,7 @@ async function fingerprint() {
       ['SENSORS', sensors], ['TOUCH', touch], ['VENUE', VENUE.name], ['CAMPUS', VENUE.campus],
     ]],
     ['BEHAVIOUR', [
-      ['SCROLL', () => `${Math.round(motion.peak)} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
+      ['SCROLL', () => `${Math.round(Math.min(motion.peak, 3200))} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
       ['HESITATION', () => motion.firstTouch == null ? '—' : `${(motion.firstTouch / 1000).toFixed(2)} S`],
       ['CAM / MIC', permRow('cam', 'mic')], ['LOC / NOTIFY', permRow('loc', 'notif')],
     ]],
