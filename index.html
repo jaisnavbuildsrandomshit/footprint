@@ -20,9 +20,25 @@
 <link rel="stylesheet" href="css/style.css">
 <style>
   /* Bound the viewport effect even when the glitch driver sets inline geometry. */
+  #app { overflow: clip; }
   #glitch { overflow: hidden; }
   #glitch > i { inset-inline: 0; width: 100%; min-height: 2px; max-height: 3px; transform: none !important; }
-  #stage .panel--loc .panel__val--alarm::before { content: none; }
+  #fs-guide {
+    position: absolute;
+    z-index: 12;
+    top: calc(env(safe-area-inset-top, 0px) + 78px);
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    max-width: 28rem;
+    margin-inline: auto;
+    padding-inline-start: 10px;
+    border: 1px solid var(--line);
+    color: var(--txt);
+    background: var(--ink);
+    pointer-events: none;
+  }
+  #fs-guide button { pointer-events: auto; flex: 0 0 auto; }
+  #fs-guide p { margin: 0; }
 </style>
 </head>
 <body data-mood="neutral" data-scene="gate" data-hud="off" data-heat="0" data-den="0">
@@ -56,7 +72,7 @@
 
   <header id="hud">
     <div id="sbar" aria-hidden="true">
-      <span class="sb-l">MOTH</span>
+      <span class="sb-l">MOTH <span id="hud-venue" class="venue-tag">5F · VIOS</span></span>
       <span class="sb-c" id="sb-clock">--:--:--</span>
       <span class="sb-r"><i class="sig"><b></b><b></b><b></b><b></b></i><span class="bat">▮▮▮▯</span><span id="sb-bat">--%</span></span>
     </div>
@@ -72,6 +88,11 @@
       </div>
     </div>
   </header>
+
+  <aside id="fs-guide" class="ios-chip" aria-label="Fullscreen help" hidden>
+    <div role="status"><b id="fs-guide-title"></b><p id="fs-guide-detail" hidden></p></div>
+    <button id="fs-guide-dismiss" type="button" aria-label="Dismiss fullscreen help">×</button>
+  </aside>
 
   <div id="notifs"></div>
 

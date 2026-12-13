@@ -1,8 +1,9 @@
 // engine.js — scene machine, permission flow, branching, HUD, takeover, toasts.
 // Ground rules this file enforces:
 //  * Nothing leaves the device. No network APIs, no storage. State is in memory only.
-//  * Permission APIs (geolocation / getUserMedia) are called in exactly one place, Perm.start(),
-//    and Perm.start() is called only from the ALLOW button's click handler.
+//  * The only permission API is getUserMedia (camera, microphone). It is called in exactly one
+//    place, Perm.start(), and Perm.start() is called only from the ALLOW button's click handler.
+//    Location is never requested: the venue is a preloaded constant, asserted, never measured.
 //  * Every capture is released by release(), which runs at the end of every scene, on skip,
 //    replay, visibilitychange(hidden), pagehide, fullscreen exit is harmless, and on any error.
 
@@ -14,10 +15,41 @@ import { Audio } from './audio.js';
 const Q = new URLSearchParams(location.search);
 const flag = (k) => Q.has(k) && Q.get(k) !== '0' && Q.get(k) !== 'false';
 const F = { present: Q.has('present'), safe: flag('safe'), test: flag('test'), speed: flag('speed'), perf: flag('perf'), play: Q.has('play') };
+const VENUE = {
+  name: '5F · VIOS TOWER',
+  short: '5F · VIOS',
+  campus: 'SP JAIN GLOBAL SCHOOL OF MANAGEMENT',
+  city: 'Mumbai',
+  floor: '05',
+  // Exact venue pin. Replace it here, or pass ?venue=<lat>,<lon>.
+  lat: 19.0398444,
+  lon: 72.8791687,
+};
+function parseVenuePin(value) {
+  const parts = value?.split(',');
+  if (parts?.length !== 2 || parts.some((p) => !p.trim())) return null;
+  const [lat, lon] = parts.map(Number);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+const venueOverride = parseVenuePin(Q.get('venue'));
+const venuePin = venueOverride || VENUE;
+
+function distanceToVenue(lat, lon) {
+  if (![lat, lon, venuePin.lat, venuePin.lon].every(Number.isFinite)) return null;
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const dLat = radians(venuePin.lat - lat), dLon = radians(venuePin.lon - lon);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(radians(lat)) * Math.cos(radians(venuePin.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, a))));
+}
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)');
 let RM = mqRM.matches;
 const UA = navigator.userAgent;
-const IOS = /iP(hone|ad|od)/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const IOS = /\b(?:iPhone|iPad|iPod)\b/i.test(UA) || (/Macintosh/i.test(UA) && navigator.maxTouchPoints > 1);
+const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|FB4A|FBIOS|WhatsApp|Snapchat|LinkedIn|TikTok|musical_ly|ByteDanceWebview|Aweme|TTWebView/i.test(UA)
+  || (/Android/i.test(UA) && /;\s*wv\)/i.test(UA));
+const EMBEDDED = window.self !== window.top;
+const STANDALONE = navigator.standalone === true || matchMedia('(display-mode: fullscreen)').matches
+  || (IOS && matchMedia('(display-mode: standalone)').matches);
 const body = document.body;
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -82,14 +114,22 @@ const quiet = (p) => { Promise.resolve(p).catch(() => {}); return p; };   // fir
 // A timer that only counts time while the page is visible.
 function sleepRaw(ms) {
   return new Promise((res) => {
-    let left = ms, last = performance.now();
-    const tick = () => {
+    let left = ms, since, timer;
+    const update = () => {
+      clearTimeout(timer);
       const now = performance.now();
-      if (!document.hidden) left -= now - last;
-      last = now;
-      if (left <= 0) res(); else setTimeout(tick, Math.min(left, 120));
+      if (since != null) left -= now - since;
+      since = undefined;
+      if (left <= 0) {
+        document.removeEventListener('visibilitychange', update);
+        res();
+      } else if (!document.hidden) {
+        since = now;
+        timer = setTimeout(update, left);
+      }
     };
-    setTimeout(tick, Math.min(ms, 120));
+    document.addEventListener('visibilitychange', update);
+    update();
   });
 }
 const wait = (ms) => guard(sleepRaw(F.speed ? Math.min(ms, 40) : ms));
@@ -359,18 +399,77 @@ const NOTIF_GLYPHS = {
 };
 
 /* ------------------------------------------------------------- takeover */
-const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const fsRoot = document.documentElement;
+const standardFS = typeof fsRoot.requestFullscreen === 'function';
+const fsSupported = standardFS || typeof fsRoot.webkitRequestFullscreen === 'function';
 const isFS = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const canRequestFS = () => fsSupported && !STANDALONE
+  && !(EMBEDDED && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) === false);
 let fsPromise = Promise.resolve(false);
+let fsPending = false, fsRefused = false, lastFSRequest = -Infinity;
 function requestFS() {
-  const el = document.documentElement;
-  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (!fn) return Promise.resolve(false);
-  try {
-    const p = fn.call(el, { navigationUI: 'hide' });
-    return Promise.resolve(p).then(() => isFS(), () => false);
-  } catch { return Promise.resolve(false); }
+  if (isFS()) return Promise.resolve(true);
+  if (!canRequestFS() || document.hidden) return Promise.resolve(false);
+  const now = performance.now();
+  if (fsPending || now - lastFSRequest < 600) return fsPromise;
+  lastFSRequest = now;
+  fsPending = true;
+  fsRefused = false;
+  fsPromise = new Promise((resolve) => {
+    const changes = ['fullscreenchange', 'webkitfullscreenchange'];
+    const errors = ['fullscreenerror', 'webkitfullscreenerror'];
+    let settled = false;
+    const finish = (entered) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const name of changes) document.removeEventListener(name, checkEntered);
+      for (const name of errors) document.removeEventListener(name, refused);
+      fsPending = false;
+      resolve(entered);
+    };
+    const checkEntered = () => { if (isFS()) finish(true); };
+    const refused = () => {
+      if (settled) return;
+      fsRefused = true;
+      checkEntered();
+    };
+    const timer = setTimeout(() => finish(isFS()), 500);
+    for (const name of changes) document.addEventListener(name, checkEntered);
+    for (const name of errors) document.addEventListener(name, refused);
+    try {
+      // WebKit's prefixed method takes no options and can return nothing at all.
+      const result = standardFS ? fsRoot.requestFullscreen({ navigationUI: 'hide' }) : fsRoot.webkitRequestFullscreen();
+      lockPortrait();
+      Promise.resolve(result).then(checkEntered, refused);
+    } catch { refused(); }
+  });
+  return fsPromise;
 }
+const reportFSRefusal = () => fsRefused && !isFS() && !IOS && !IN_APP && !EMBEDDED && !STANDALONE;
+const fsGuide = $('#fs-guide');
+let fsGuideShown = false;
+function showFSGuide() {
+  if (fsGuideShown || isFS() || STANDALONE) return;
+  const needsHomeScreen = IOS && (navigator.standalone === false || !fsSupported);
+  if (!IN_APP && !needsHomeScreen) return;
+  fsGuideShown = true;
+  $('#fs-guide-title').textContent = IN_APP ? 'OPEN IN SAFARI / CHROME FOR FULL SCREEN' : 'FULL SCREEN NEEDS HOME SCREEN';
+  const detail = $('#fs-guide-detail');
+  detail.textContent = IN_APP ? '' : 'Share → Add to Home Screen. Then open it from there.';
+  detail.hidden = IN_APP;
+  fsGuide.hidden = false;
+}
+$('#fs-guide-dismiss').addEventListener('click', () => { fsGuide.hidden = true; });
+
+function retryFSOnGesture(e) {
+  if (!started || !e.isTrusted || isFS() || e.target.closest?.('#btn-fs, #fs-guide')) return;
+  // Controls get their own click first, so a retry cannot consume an Allow or Share gesture.
+  if (e.type === 'pointerup' && (e.button !== 0 || !e.isPrimary || e.target.closest?.('button, a, input, select, textarea, [role="button"]'))) return;
+  quiet(requestFS());
+}
+addEventListener('pointerup', retryFSOnGesture);
+addEventListener('click', retryFSOnGesture);
 function exitFS() {
   try {
     const fn = document.exitFullscreen || document.webkitExitFullscreen;
@@ -400,7 +499,8 @@ function wakeOff() {
 }
 function onFSChange() {
   body.classList.toggle('fs', isFS());
-  D.fs.hidden = !fsSupported;
+  D.fs.hidden = !isFS() && !canRequestFS();
+  if (isFS()) fsGuide.hidden = true;
   D.fs.setAttribute('aria-label', isFS() ? 'Exit full screen' : 'Enter full screen');
   D.fs.textContent = isFS() ? '⤢' : '⤡';
   requestAnimationFrame(() => { FX.Scene3D.resize(); FX.Rain.resize(); });
@@ -447,7 +547,7 @@ function release({ keepMicSilent = false } = {}) {
 // Perm.start() is invoked only from onAllowTap(), i.e. inside the ALLOW click handler.
 const Perm = {
   start(kind) {
-    if (F.safe) return simulate(kind);                // ?safe=1: never touches a real API
+    if (F.safe) return simulate();                    // ?safe=1: never touches a real API
     if (kind === 'geo') return geoRequest();
     if (kind === 'cam') return mediaRequest({ video: { facingMode: 'user' } });
     if (kind === 'mic') {
@@ -473,8 +573,8 @@ function analysisContext() {
     return c;
   } catch { return null; }
 }
-function simulate(kind) {
-  return sleepRaw(F.speed ? 50 : 900).then(() => ({ ok: true, simulated: true, accuracy: kind === 'geo' ? 18 : null }));
+function simulate() {
+  return sleepRaw(F.speed ? 50 : 900).then(() => ({ ok: true, simulated: true }));
 }
 function geoRequest() {
   return new Promise((res) => {
@@ -493,7 +593,7 @@ function geoRequest() {
           const { latitude, longitude, accuracy, altitude, heading, speed } = pos.coords;
           const coord = (n) => Number.isFinite(n) ? n.toFixed(4) : null;
           fin({ ok: true, latitude: coord(latitude), longitude: coord(longitude),
-            accuracy, altitude, heading, speed, timestamp: pos.timestamp });
+            accuracy, altitude, heading, speed, timestamp: pos.timestamp, venueDistance: distanceToVenue(latitude, longitude) });
         },
         (err) => fin({ ok: false, reason: err?.code === 1 ? 'os' : 'unavailable' }),
         { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 });
@@ -528,7 +628,10 @@ function mediaRequest(constraints) {
 let current = null;      // the live offer, if any
 function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
   const total = (F.speed ? 2 : seconds) * 1000;
+  const prompt = F.safe ? 'SAFE MODE — NOTHING REAL IS REQUESTED' : 'REAL REQUEST — YOUR BROWSER ASKS NEXT. NOTHING IS STORED.';
   let decided = false, pending = false, counting = false, left = total, iv = 0, riser = false, lastWhole = Math.ceil(total / 1000);
+  let last = 0;
+  const resetClock = () => { last = performance.now(); };
   let resolveR;
   const result = new Promise((r) => { resolveR = r; });
   const num = ring && ring.querySelector('.num');
@@ -540,6 +643,7 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
   };
   const hide = () => {
     clearInterval(iv);
+    document.removeEventListener('visibilitychange', resetClock);
     aborters.delete(cancel);
     if (current !== api) return;
     D.choices.hidden = true;
@@ -581,12 +685,14 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
       if (decided || counting) return;
       counting = true;
       D.allow.disabled = D.refuse.disabled = false;
+      D.chMeta.textContent = prompt;
       if (ring) ring.classList.add('run');
-      let last = performance.now();
+      resetClock();
+      document.addEventListener('visibilitychange', resetClock);
       iv = setInterval(() => {
         const now = performance.now(), dt = now - last; last = now;
         if (document.hidden || decided) return;
-        left -= dt;
+        left = Math.max(0, left - dt);
         paint();
         const whole = Math.ceil(left / 1000);
         if (whole !== lastWhole) { lastWhole = whole; if (whole > 0) sfx('tick'); }
@@ -598,7 +704,7 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
     },
   };
   current = api;
-  D.chMeta.textContent = F.safe ? 'SAFE MODE — NOTHING REAL IS REQUESTED' : 'REAL REQUEST — YOUR BROWSER ASKS NEXT. NOTHING IS STORED.';
+  D.chMeta.textContent = hold ? 'DECISION OPENS AFTER THE TEXT' : prompt;
   D.allow.disabled = D.refuse.disabled = hold;
   D.choices.hidden = false;
   body.classList.add('has-choices');
@@ -642,7 +748,8 @@ function timeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; }
 }
 function region(zone) {
-  const city = zone?.split('/').at(-1)?.replaceAll('_', ' ');
+  const place = zone?.split('/').at(-1)?.replaceAll('_', ' ');
+  const city = place === 'Calcutta' ? 'Kolkata' : place;
   if (!zone?.includes('/') || zone.startsWith('Etc/') || !city) return undefined;
   const country = { Kolkata: 'IN', London: 'GB', Paris: 'FR', Berlin: 'DE', Tokyo: 'JP', Seoul: 'KR',
     'New York': 'US', 'Los Angeles': 'US', Toronto: 'CA', Sydney: 'AU', Singapore: 'SG' }[city];
@@ -665,9 +772,8 @@ function gpuName() {
   } catch { /* unmasked renderer not exposed */ }
   if (!r) return undefined;
   const m = r.match(/^ANGLE \(([^,]+),\s*([^,(]+)/);
-  if (m) r = m[2];
-  r = r.replace(/\s*(Direct3D|OpenGL|Vulkan|Metal).*$/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim();
-  return r || undefined;
+  const cleaned = (m?.[2] || r).replace(/\s*(Direct3D|OpenGL|Vulkan|Metal).*$/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim();
+  return cleaned || r.match(/\bSwiftShader\b/i)?.[0] || r.trim();
 }
 async function optionalRead(read) {
   let timer;
@@ -742,7 +848,7 @@ async function fingerprint() {
     ['ROOM', [
       ['BATTERY', b ? () => `${Math.round(b.level * 100)}% · ${b.charging ? 'CHARGING' : 'ON BATTERY'}` : null],
       ['NETWORK', networkText(c)], ['SAVER', typeof c?.saveData === 'boolean' ? (c.saveData ? 'ON' : 'OFF') : null],
-      ['SENSORS', sensors], ['TOUCH', touch],
+      ['SENSORS', sensors], ['TOUCH', touch], ['VENUE', VENUE.name], ['CAMPUS', VENUE.campus],
     ]],
     ['BEHAVIOUR', [
       ['SCROLL', () => `${Math.round(motion.peak)} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
@@ -784,10 +890,14 @@ D.mute.addEventListener('click', () => {
   D.mute.textContent = muted ? 'MUTED' : 'SND';
 });
 D.skip.addEventListener('click', () => skipToEnd());
-D.fs.addEventListener('click', (e) => { if (!started || !e.isTrusted) return; if (isFS()) exitFS(); else fsPromise = requestFS(); });
+D.fs.addEventListener('click', (e) => { if (!started || !e.isTrusted) return; if (isFS()) exitFS(); else quiet(requestFS()); });
 
 /* ---------------------------------------------------------------- share */
-const pageURL = () => location.origin + location.pathname;
+function pageURL() {
+  const url = new URL(location.pathname, location.href);
+  if (venueOverride) url.search = `?venue=${venueOverride.lat},${venueOverride.lon}`;
+  return url.href;
+}
 async function share() {
   const url = pageURL();
   try {
@@ -796,11 +906,10 @@ async function share() {
   try { await navigator.clipboard.writeText(url); toast('LINK COPIED'); return; } catch { /* no clipboard */ }
   toast(url);
 }
-const iosNeedsInstall = () => IOS && !document.documentElement.requestFullscreen && !navigator.standalone;
 
 /* ----------------------------------------------------------------- kit */
 const kit = {
-  h, glow, $, F, S, IOS,
+  h, glow, $, F, S, IOS, venue: VENUE,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
   offer, release, silenceForMic, record, grants, footprint, notify, toast, onEnd,
@@ -808,8 +917,8 @@ const kit = {
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),
   collapse: (v, snap = false) => FX.Scene3D.set({ collapse: v, snap }),
-  fsSettled: (ms) => Promise.race([fsPromise, sleepRaw(ms).then(() => isFS())]),
-  isFS, share, iosNeedsInstall, wakeOff,
+  fsSettled: () => fsPromise.then(() => isFS() || STANDALONE),
+  reportFSRefusal, share, wakeOff,
   replay: () => replay(),
   black: (on) => body.classList.toggle('black', !!on),
   clearCue: () => Narr.clear(),
@@ -931,7 +1040,7 @@ function presenter() {
     h('div.pr-l', null,
       h('p.pr-kicker', { text: 'MOTH // 0x4A1F' }),
       glow('h1', 'THE FOOTPRINT', 'pr-title chroma'),
-      h('p.pr-scan', { text: 'SCAN TO BEGIN · ~100 SECONDS' }),
+      h('p.pr-scan', { text: 'SCAN TO BEGIN · ~3 MINUTES' }),
       h('ul.pr-check', null,
         h('li', null, h('b', { text: 'SOUND ON' }), ' — silent switch off, volume up.'),
         h('li', null, h('b', { text: 'DO NOT LOCK THE SCREEN' }), ' — it runs hands-free.'),
@@ -994,11 +1103,12 @@ function gate() {
     started = true;
     // Ordering matters: everything that needs the user gesture runs before any await.
     // Takeover first, then Audio.init() and the hijack sting back to back. Nothing is awaited.
-    fsPromise = requestFS();
+    const entered = requestFS();
     sfx('init');
     sfx('sting', 'hijack');
     quiet(wakeOn());
-    fsPromise.then((ok) => { if (ok) lockPortrait(); onFSChange(); });
+    if (IOS && !STANDALONE) setTimeout(() => { if (!isFS()) window.scrollTo(0, 1); }, 0);
+    quiet(entered.then(() => { onFSChange(); showFSGuide(); }));
     initFX();
     clockTick();
     setInterval(clockTick, 1000);
@@ -1036,7 +1146,7 @@ function main() {
   density(0, true);
   mood('neutral');
   updateChips();
-  onFSChange();
+  $('#hud-venue').textContent = VENUE.short;
   if (F.perf) { D.perf.hidden = false; D.perf.textContent = 'FPS — · GL DRAWS — · DPR —'; }
   if (F.test) { testCard(); return; }
   const wide = innerWidth > 900;

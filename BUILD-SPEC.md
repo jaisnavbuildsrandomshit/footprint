@@ -129,9 +129,10 @@ tgt.1   One hundred million downloads.
 tgt.2   It wants your location. Your camera. Your microphone. Your contacts.
 tgt.3   It will never tell you why.
 
-geo.ask   First. It wants to know where you are standing. What do you do.
-geo.allow Noted. That is the last time you will know where you are and it will not.
-geo.deny  Good. One. You are already cleaner than most.
+geo.assert  I know where you are.
+geo.assert2 I did not ask. Asking is for things I do not already have.
+geo.assert3 You are on the fifth floor of Vios Tower, inside SP Jain Global School of Management.
+geo.nofix    No prompt. No permission. No request. The room was already known.
 
 cam.ask   Now it wants to see.
 cam.ask2  Do you want me looking at you.
@@ -190,6 +191,9 @@ rev.3  Now go take the rest back.
 cta.1 One app. Tonight. Settings. Permissions.
 cta.2 Remove one thing it does not need to work.
 cta.3 Then do it again tomorrow.
+
+cred.1 Thank you for watching.
+cred.2 A pitch by Team B6.
 ```
 
 Never-corrupt cue ids (see §4): all `*.deny`, `open.4`, `rev.1`, `rev.2`, `rev.3`, `mic.deny`.
@@ -470,7 +474,9 @@ Granting a permission must never just print "noted". It must **prove** the grant
 
 All of it stays on screen, in memory only. Nothing is written anywhere, nothing is sent anywhere.
 
-#### 14.1 LOCATION — after a successful grant
+#### 14.1 LOCATION — superseded
+
+**This section no longer applies.** Location is never requested (see §20). There is no geolocation fix, no coordinates, no accuracy, no fabricated IP row in the location scene — the room is asserted from a preloaded constant instead. The `.panel--loc` container remains valid and may be reused for the venue block.
 
 A terminal data block, rows typing in one at a time, monospace, tabular numerals:
 
@@ -725,7 +731,7 @@ On a successful location grant, show a **map panel** with the viewer's real posi
 - The **scale bar is real** — labelled in metres, derived from that same scale.
 - The **coordinates and ±metres are real**, shown as a row beneath the map.
 - Chrome: a compass tick, corner brackets, a slow radar sweep, a bearing readout.
-- A small label bottom-left: `BASEMAP SYNTHETIC · FIX LIVE`.
+- A small label bottom-left: `BASEMAP SYNTHETIC · NO FIX`. There is no geolocation call anywhere in this build — the pin is a known place, not a reading, and the label must not claim otherwise.
 
 That label is doing real work: it says honestly "I made the picture; the position is yours." And it becomes the point —
 
@@ -896,9 +902,24 @@ The venue name, floor and city are always exact. Only the distance depends on th
 
 `5F` becomes part of the environment, not just a row: the HUD carries a small `5F · VIOS` tag, and the CCTV treatment on the camera scene burns in `5F · VIOS TOWER` above the timecode. By the time the room is named out loud, the viewer has seen it in the corner of the screen a dozen times without registering it.
 
+### 20. LOCATION IS NOT REQUESTED — it is asserted
+
+The user's instruction, verbatim: **"don't ask for permission of location, just make it say I know where you are and drop the location."**
+
+This supersedes the location permission ask entirely. **`navigator.geolocation` is never called anywhere in the build.**
+
+- The scene opens on statement type: `I KNOW WHERE YOU ARE`.
+- Then the address, one line at a time: `YOU ARE ON THE 5TH FLOOR` / `OF VIOS TOWER` / `INSIDE SP JAIN GLOBAL SCHOOL OF MANAGEMENT`.
+- Then `room.1`–`room.3`, and the line `I did not ask. Asking is for things I do not already have.`
+- The `.venue` block reads `SOURCE PRELOADED · NOT DERIVED` and `FLOOR 05`. **There is no distance row** — with no fix, a distance would be fabricated.
+
+**Ripple effects, all of which must be corrected:** there are now **two** real permission asks (camera, microphone), so every counter, the `DECLINED n/N` denominator, the corruption maths and the FOOTPRINT percentage division must reflect two. The §16 correlation chain still shows three nodes, with the location node marked `NO PERMISSION ASKED` — the fact that one of the three needed nothing from you is now the strongest line in that section. Any copy claiming "three permissions" is wrong and must change.
+
 ---
 
 ## 10. TONE GUARDRAILS FOR ALL COPY
+
+
 
 - Present tense. Short sentences. No exclamation marks.
 - Address the reader as "you". Never "the user".

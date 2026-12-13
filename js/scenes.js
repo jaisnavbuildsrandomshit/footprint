@@ -27,6 +27,9 @@ export const SCRIPT = {
   'geo.mean.2': 'Kept for a month, that is not a point on a map. That is a routine.',
   'geo.mean.3': 'Home. Work. The gym. The clinic. Who you visit at eleven at night.',
   'geo.mean.4': 'That is not surveillance of a person. It is surveillance of a pattern. Patterns are cheaper.',
+  'room.1': 'You are on the fifth floor of Vios Tower, inside SP Jain Global School of Management.',
+  'room.2': 'I did not need a map to know that. I was told where you would be sitting.',
+  'room.3': 'That is the whole trick. Somebody always tells me where you are.',
 
   'cam.ask': 'Now it wants to see.',
   'cam.ask2': 'Do you want me looking at you.',
@@ -64,10 +67,15 @@ export const SCRIPT = {
   'cta.1': 'One app. Tonight. Settings. Permissions.',
   'cta.2': 'Remove one thing it does not need to work.',
   'cta.3': 'Then do it again tomorrow.',
+  'cred.1': 'Thank you for watching.',
+  'cred.2': 'A pitch by Team B6.',
 };
 
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
-export const NEVER_CORRUPT = new Set(['geo.deny', 'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.2', 'rev.3', 'whyp.6']);
+export const NEVER_CORRUPT = new Set([
+  'geo.deny', 'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3',
+  'cred.1', 'cred.2',
+]);
 
 // FICTION. Drawn in-page by notify(). No Notification API, no permission, no real data.
 const FAKE_NOTIFS = [
@@ -211,8 +219,8 @@ async function hijack(k) {
   k.burst(3, 90);
   const box = k.h('div.hj', null, k.glow('h1', 'DISPLAY HIJACKED', 'hj-title chroma'), k.h('p.hj-sub', { text: 'HANDSHAKE ACCEPTED' }));
   fore.append(box);
-  const fs = await k.fsSettled(450);
-  if (!fs) box.append(k.h('p.hj-partial', { text: 'partial handshake — display not surrendered' }));
+  const fs = await k.guard(k.fsSettled());
+  if (!fs && k.reportFSRefusal()) box.append(k.h('p.hj-partial', { text: 'partial handshake — display not surrendered' }));
   await k.wait(fs ? 650 : 1250);
 }
 
@@ -400,13 +408,14 @@ function positionMap(k, r) {
   const bearing = formatted(r.heading, 0, '°');
   const frame = k.h('div.map__frame', null, canvas, k.h('i.map__crosshair'), radius, k.h('i.map__sweep'),
     k.h('i.map__pin'), k.h('span.map__compass.mono-num', { text: `N · BRG ${k.display(bearing)}` }), scale,
-    k.h('span.map__label', { text: 'BASEMAP SYNTHETIC · FIX LIVE' }));
+    k.h('span.map__label', { text: r.simulated ? 'BASEMAP SYNTHETIC · SAFE MODE' : 'BASEMAP SYNTHETIC · FIX LIVE' }));
   const acc = Number.isFinite(r.accuracy) ? `±${r.accuracy.toFixed(0)} m` : '—';
-  const map = k.h('div.map', null, frame, k.h('p.map__coords.mono-num', { text: `${r.latitude} / ${r.longitude} · ${acc}` }));
+  const map = k.h('div.map', null, frame,
+    k.h('p.map__coords.mono-num', { text: `${k.display(r.latitude)} / ${k.display(r.longitude)} · ${acc}` }));
   const g = canvas.getContext('2d');
-  const seed = k.fx.hash(`${r.latitude},${r.longitude}`);
+  const seed = k.fx.hash(r.simulated ? 'SAFE MODE' : `${r.latitude},${r.longitude}`);
   const metresPerLat = 111320;
-  const metresPerLon = metresPerLat * Math.cos(Number(r.latitude) * Math.PI / 180);
+  const metresPerLon = metresPerLat * Math.cos(Number(r.latitude ?? 0) * Math.PI / 180);
   const draw = () => {
     const w = frame.clientWidth, h = frame.clientHeight;
     if (!w || !h) return;
@@ -442,6 +451,42 @@ function positionMap(k, r) {
   return { map, draw, stop };
 }
 
+function venueBlock(k, distance) {
+  const { venue } = k;
+  const block = k.h('div.venue', { style: Number.isFinite(distance) ? null : 'animation:none;--confirmation:var(--acc)' },
+    k.h('p.venue__head', { text: 'VENUE LOCK' }),
+    k.h('h2.venue__name', { text: venue.name }),
+    k.h('p.venue__sub', { text: venue.campus }),
+    k.h('p.venue__row.mono-num', null, k.h('span', { text: 'FLOOR' }), k.h('span', { text: `${venue.floor} · ${venue.city.toUpperCase()}` })),
+    k.h('p.venue__row', null, k.h('span', { text: 'SOURCE PRELOADED · NOT DERIVED', style: 'grid-column:1/-1' })));
+  if (Number.isFinite(distance)) {
+    const close = distance < 400, alarm = distance >= 5000;
+    const text = close ? `${Math.max(30, Math.ceil(distance))} M`
+      : distance < 1000 ? `${Math.round(distance)} M` : `${(distance / 1000).toFixed(1)} KM`;
+    block.append(k.h('p.venue__row.mono-num', { style: alarm ? '--confirmation:var(--alarm)' : null },
+      k.h('span', { text: close ? 'MATCH WITHIN' : 'DISTANCE' }),
+      k.h(`span${alarm ? '.panel__val--alarm' : ''}`, { text })));
+  }
+  return block;
+}
+async function venueBeat(k, s, distance) {
+  const { venue } = k;
+  const block = venueBlock(k, distance);
+  s.vis.append(block);
+  await k.wait(1000);
+  block.remove();
+  s.near.hidden = true;
+  s.verdict.hidden = true;
+  s.fore.querySelector('.ask-head').hidden = true;
+  k.hud('off');
+  k.density(0, true);
+  k.collapse(1, true);
+  k.rain(false);
+  await statements(k, s, ['YOU ARE ON THE 5TH FLOOR', 'OF VIOS TOWER', `INSIDE ${venue.campus}`]);
+  k.sfx('stopAll');
+  for (const id of ['room.1', 'room.2', 'room.3']) await k.cue(id, { pos: 'center', instant: true, duck: false });
+}
+
 async function geo(k) {
   await k.cut('flash');
   const s = shell(k, { n: '01', label: 'LOCATION', kind: 'geo', q: 'Let it see where you are standing?' });
@@ -467,13 +512,13 @@ async function geo(k) {
     geoEl.classList.add('fixed');
     state.textContent = r.simulated ? 'FIX (SIMULATED)' : 'FIX ACQUIRED';
     read.querySelector('.acc').textContent = r.accuracy != null ? `ACCURACY ±${r.accuracy} M` : 'ACCURACY —';
-    if (r.latitude != null && r.longitude != null) {
+    if (r.simulated || (r.latitude != null && r.longitude != null)) {
       const { map, draw, stop } = positionMap(k, r);
       s.root.classList.add('has-map');
       s.vis.append(map);
       draw();
-      await k.cue('geo.map.1');
-      await k.cue('geo.map.2');
+      await k.cue('geo.map.1', { text: r.simulated ? 'These streets and this pin are for rehearsal.' : null });
+      await k.cue('geo.map.2', { text: r.simulated ? 'With a live fix, the page would have your coordinates.' : null });
       stop();
       map.remove();
       s.root.classList.remove('has-map');
@@ -505,8 +550,11 @@ async function geo(k) {
     await k.cue('geo.reveal.2', { instant: true });
     k.S.ipPending = false;
     await k.cue('geo.reveal.3', { instant: true });
-    s.vis.hidden = true;
-    s.verdict.hidden = true;
+    panel.remove();
+    await venueBeat(k, s, r.venueDistance);
+    k.hud('on');
+    k.collapse(0);
+    k.rain(true);
     k.density(0.12, true);
     await statements(k, s, ['ONE POINT.', 'ONE ROOM.', 'ONE TUESDAY.']);
     const timeline = k.h('div.timeline');
@@ -526,6 +574,7 @@ async function geo(k) {
     geoEl.classList.add('dead');
     state.textContent = 'NO FIX';
     denyBeat(k, s, 'geo', r, 'ACCESS DENIED');
+    s.vis.append(venueBlock(k));
     await k.cue('geo.deny', { duck: false });
   }
   if (r.choice === 'deny') await k.wait(500);
@@ -613,9 +662,10 @@ async function cam(k) {
   const bracket = k.h('div.bracket.lockon', { hidden: true },
     k.h('i'), k.h('i'), k.h('i'), k.h('i'),
     k.h('div.lockon__bracket', { 'aria-hidden': 'true' }), lockLabel);
-  const ts = k.h('span.ts', { text: '' });
+  const ts = k.h('span.mono-num', { text: '' });
   const plane = k.h('div.cam-plane', null, video, sim, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
-  const front = k.h('div.cam-front', null, k.h('span.rec', { text: '● REC' }), ts, bracket);
+  const front = k.h('div.cam-front', null, k.h('span.rec', { text: '● REC' }),
+    k.h('span.ts', null, k.h('span.cam-venue', { text: k.venue.name }), k.h('br'), ts), bracket);
   const rig = k.h('div.cam-rig', null, k.h('i.cam-bloom'), plane, front);
   s.vis.append(k.h('div.cam', null, k.h('i.cam-floor'), rig));
 
@@ -1028,14 +1078,7 @@ async function endCard(k) {
   const { fore } = k.mount('end', { parallax: false });
   k.mood('reveal');
   const g = k.grants();
-  const kids = [];
-  if (k.iosNeedsInstall()) {
-    const chip = k.h('div.ios-chip', null, k.h('span', { text: 'full screen: share → add to home screen' }),
-      k.h('button', { type: 'button', 'aria-label': 'Dismiss', text: '×' }));
-    chip.querySelector('button').addEventListener('click', () => chip.remove());
-    kids.push(chip);
-  }
-  kids.push(
+  const kids = [
     k.h('p.rv-tag', { text: 'SIMULATION ENDED' }),
     k.h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
     k.h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' }),
@@ -1045,7 +1088,7 @@ async function endCard(k) {
     k.h('p.rv-tally', { text: `GRANTED ${g}/3 · DECLINED ${k.S.declined}/3` }),
     k.h('p.end-sig', { text: 'MOTH // 0x4A1F' }),
     k.h('p.rv-kicker', { text: 'NOW GO TAKE THE REST BACK.' }),
-    fixCard(k));
+    fixCard(k)];
   const cta = k.h('section.cta', { 'aria-live': 'polite' });
   fore.append(cta);
   const lines = [];
@@ -1056,10 +1099,12 @@ async function endCard(k) {
     await k.holdText(SCRIPT[id]);
   }
   cta.replaceChildren(...lines);
+  const credit = k.h('div.credit', null, ...['cred.1', 'cred.2'].map((id) =>
+    k.h('p.credit__line', { 'data-cue': id }, k.h('small', { text: SCRIPT[id] }))));
   const buttons = k.h('div.end-btns', null,
     k.h('button.pbtn', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
     k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', onclick: () => k.share() }));
-  const page = k.h('div.end-scroll', null, ...kids, cta, buttons);
+  const page = k.h('div.end-scroll', null, ...kids, cta, credit, buttons);
   fore.append(page);
   page.scrollTop = cta.offsetTop;
 }
