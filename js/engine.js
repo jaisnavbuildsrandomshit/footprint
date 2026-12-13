@@ -18,7 +18,7 @@ const F = { present: Q.has('present'), safe: flag('safe'), test: flag('test'), s
 const VENUE = {
   name: '5F · VIOS TOWER',
   short: '5F · VIOS',
-  campus: 'SP JAIN GLOBAL SCHOOL OF MANAGEMENT',
+  campus: 'SP JAIN SCHOOL OF GLOBAL MANAGEMENT',
   city: 'Mumbai',
   floor: '05',
   // Exact venue pin. Replace it here, or pass ?venue=<lat>,<lon>. It is preloaded, never derived:

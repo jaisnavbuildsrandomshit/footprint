@@ -718,7 +718,7 @@ body:has(.statement:not([hidden])) .hud-ctl { color:var(--dim) }
 .statement__line {
   display:block; margin:0; padding:0; letter-spacing:-.025em; font-weight:700; text-align:left;
   /* One line, always: sized from the viewport width and the letter count, so a 41-letter line
-     (INSIDE SP JAIN GLOBAL SCHOOL OF MANAGEMENT) fits at 320px without clipping or wrapping. */
+     (INSIDE SP JAIN SCHOOL OF GLOBAL MANAGEMENT) fits at 320px without clipping or wrapping. */
   font-size:clamp(26px,13.5vw,110px);
   font-size:clamp(10px,min(calc((100vw - 2 * var(--side)) * 1.6 / var(--letters,12)),calc(160cqw / var(--letters,12))),134px);
   line-height:1.46; transform:scaleY(1.66); transform-origin:left center; white-space:nowrap;
@@ -1006,7 +1006,7 @@ body:has(.why)[data-den="0"] #watch,[data-mood="calm"] #watch { display:none }
 @keyframes board-in { from { transform:scaleY(.2); transform-origin:50% 0 } to { transform:none } }
 
 /* ========================================== §18.1 statement: the long address line, fitted */
-/* Lines up to 28 letters: one line, sized to fill. Longer lines (INSIDE SP JAIN GLOBAL SCHOOL OF
+/* Lines up to 28 letters: one line, sized to fill. Longer lines (INSIDE SP JAIN SCHOOL OF GLOBAL
    MANAGEMENT, 41) become two balanced lines at nearly twice the size instead of an 11px whisper.
    --long is 0 or 1, computed from --letters; no clipping, no orphaned word. */
 .statement:not(.statement--mono) .statement__line {
