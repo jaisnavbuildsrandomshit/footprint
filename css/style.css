@@ -1069,3 +1069,153 @@ body:has(.why)[data-den="0"] #watch,[data-mood="calm"] #watch { display:none }
 @media (max-width:380px) {
   .credit .credit__line.credit__line--team { max-width:calc(33 * (1ch + .04em) + 1ch) }
 }
+
+/* ====================================================== THE WATCHED CITY — depth + dread pass */
+/* The far layer is a real city now (fx.js Scene3D) with its own haze, so there is no CSS blur
+   over a canvas that redraws. Refusing still makes the world quieter. */
+body {
+  --lit:rgb(201 226 226 / .26); --x1:#0e1c23; --x2:#0b161c; --x3:#081116; --x4:#060c10;
+  --extrude:1px 1px 0 var(--x1),2px 2px 0 var(--x2),3px 3px 0 var(--x3),4px 4px 0 var(--x4);
+  --fringe:-.5px 0 rgb(255 70 120 / .32),.5px 0 rgb(56 240 255 / .5)
+}
+.city #far { opacity:1; filter:none }
+body.city[data-mood="calm"] #far { opacity:.3 }
+.city .hud-grid { opacity:.14 }
+.city #fx-rain {
+  -webkit-mask-image:linear-gradient(90deg,#000,transparent 24%,transparent 76%,#000);
+  mask-image:linear-gradient(90deg,#000,transparent 24%,transparent 76%,#000)
+}
+.city .chatter { opacity:.36 }
+/* Heavy, static grain. Stepped bands. The edges fall away hard. */
+.city .grain { opacity:calc(.045 + var(--den) * .035) }
+.city .vig { background:
+  linear-gradient(rgb(2 4 6 / .86),transparent 14%,transparent 80%,rgb(2 4 6 / .92)),
+  linear-gradient(90deg,rgb(2 4 6 / .78),transparent 12%,transparent 88%,rgb(2 4 6 / .78)),
+  radial-gradient(ellipse 76% 62% at 50% 47%,transparent 40%,rgb(2 4 6 / .55) 76%,rgb(2 4 6 / .98) 100%) }
+
+/* The watcher follows the vehicle the city is tracking: acquire in three hard steps, lock with
+   hairlines through the whole frame, lose it and blink where it was. fx.js builds and drives it. */
+#watch { position:fixed; inset:0; z-index:1; pointer-events:none; contain:strict; color:var(--cyan); --wx:-99px; --wy:-99px; --ws:22px }
+#watch:not([data-state]) { display:none }
+#watch>i { position:absolute; left:0; top:0; display:block; background:currentColor; opacity:0 }
+#watch .w-h { width:100%; height:1px; transform:translate3d(0,var(--wy),0) }
+#watch .w-v { width:1px; height:100%; transform:translate3d(var(--wx),0,0) }
+#watch[data-state="lock"]>i { opacity:.17 }
+#watch .w-ret {
+  position:absolute; left:0; top:0; margin:0; width:var(--ws); height:var(--ws); opacity:.85;
+  transform:translate3d(calc(var(--wx) - var(--ws) / 2),calc(var(--wy) - var(--ws) / 2),0);
+  --c:linear-gradient(currentColor,currentColor);
+  background:var(--c) 0 0/6px 1px no-repeat,var(--c) 0 0/1px 6px no-repeat,var(--c) 100% 0/6px 1px no-repeat,var(--c) 100% 0/1px 6px no-repeat,
+    var(--c) 0 100%/6px 1px no-repeat,var(--c) 0 100%/1px 6px no-repeat,var(--c) 100% 100%/6px 1px no-repeat,var(--c) 100% 100%/1px 6px no-repeat
+}
+#watch .w-ret b { position:absolute; left:50%; top:50%; width:3px; height:3px; margin:-1px 0 0 -1px; background:currentColor; visibility:hidden }
+#watch[data-state="lock"] .w-ret b { visibility:visible }
+#watch .w-ret span {
+  position:absolute; left:calc(100% + 7px); top:-1px; white-space:nowrap; font-size:8px; line-height:1.3; letter-spacing:.14em;
+  color:var(--txt); background:rgb(4 7 10 / .86); padding:1px 4px; border-left:1px solid currentColor
+}
+#watch.w-l .w-ret span { left:auto; right:calc(100% + 7px); border-left:0; border-right:1px solid currentColor }
+#watch[data-state^="lost"] { color:var(--dim) }
+#watch[data-state~="off"] .w-ret { visibility:hidden }
+[data-den="0"] #watch,.black #watch,body:has(.statement:not([hidden])) #watch,body:has(.credit:not([hidden])) #watch,
+body:has(.why)[data-den="0"] #watch,[data-mood="calm"] #watch { display:none }
+@media (max-width:359px) { #watch .w-ret span { display:block; font-size:7px; letter-spacing:.06em } }
+
+/* CCTV tiles: generated static over wireframe rooms; one resolves now and then. */
+#ambient .feed { padding:2px; border:1px solid rgb(56 240 255 / .2); opacity:.5; box-shadow:var(--extrude) }
+#ambient .feed canvas { width:64px; height:40px }
+#ambient .feed figcaption { width:64px; font-size:7px; letter-spacing:.06em }
+#ambient .feed.res { opacity:.92; border-color:rgb(56 240 255 / .62) }
+#ambient .feed.res figcaption { color:var(--txt) }
+#ambient .packets { opacity:.17 }
+
+/* SEMI-3D. Panels are objects: a resting angle, a 1px lit edge on the light side, a machined
+   stepped edge on the shadow side. No blurred shadows. Static transforms; none of this animates. */
+.scene-open .fp { transform:perspective(1100px) rotateX(2.5deg) rotateY(-3deg); transform-origin:50% 45%; box-shadow:var(--extrude) }
+.scene-open .fp .fp__group,.scene-open .fp .fp-stream,.scene-open .fp .fp__foot { box-shadow:inset 1px 1px 0 var(--lit) }
+.scene-open .fp .fp__count { width:fit-content; padding:2px 8px 2px 6px; background:var(--panel2); box-shadow:inset 1px 1px 0 var(--lit) }
+.panel { box-shadow:inset 1px 1px 0 var(--lit),var(--extrude); transform:perspective(1000px) rotateY(-3deg) rotateX(2deg) }
+.ask-vis>:is(.panel--cam,.panel--mic) { transform:perspective(900px) rotateX(5deg); transform-origin:50% 100% }
+.risk__item { box-shadow:inset 1px 1px 0 var(--lit),var(--extrude); transform:perspective(900px) rotateY(-5deg); transform-origin:0 50% }
+.profile,.why__tally { box-shadow:inset 1px 1px 0 var(--lit),var(--extrude); transform:perspective(1000px) rotateY(-4deg) rotateX(2deg) }
+.why__node { box-shadow:inset 1px 1px 0 var(--lit),2px 2px 0 var(--x2),3px 3px 0 var(--x4) }
+.timeline__step { box-shadow:inset 1px 0 0 var(--lit),var(--extrude) }
+
+/* Display type: a chromatic fringe at the edges and a faint bloom that never moves. Clean lines
+   (deny, reveal, captions, ALLOW/REFUSE) carry none of it. */
+:is(.venue__name,.defn__term,.risk__title,.void-line,.hj-title,.allow .v-title,.why__node--profile,.timeline__what) {
+  text-shadow:var(--fringe),0 0 16px rgb(201 226 226 / .12)
+}
+
+/* STATEMENTS: the frame floats a little in front of the city, and each line is stamped into it:
+   one oversized frame with the plates misregistered, then it lands. Hard frames, no easing. */
+body:has(.statement:not([hidden])) #far { visibility:visible; opacity:.5 }
+.statement {
+  --reg:linear-gradient(var(--dim),var(--dim));
+  transform:translateZ(22px) rotateX(1.5deg);
+  box-shadow:inset 0 1px 0 var(--lit),0 0 0 1px rgb(56 240 255 / .07),0 0 34px rgb(56 240 255 / .07),var(--extrude)
+}
+.statement:not(.statement--mono) { background:
+  var(--reg) 6px 6px/9px 1px no-repeat,var(--reg) 10px 2px/1px 9px no-repeat,
+  var(--reg) calc(100% - 6px) calc(100% - 6px)/9px 1px no-repeat,var(--reg) calc(100% - 10px) calc(100% - 2px)/1px 9px no-repeat,
+  linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/25% 100%,var(--ink) }
+.statement__line { text-shadow:var(--fringe),0 0 20px rgb(201 226 226 / .14); animation:stamp-line .2s backwards }
+.statement--mono .statement__line:last-child { text-shadow:-.5px 0 rgb(255 70 120 / .3),.5px 0 var(--txt),0 0 20px rgb(56 240 255 / .22) }
+@keyframes stamp-line {
+  0% { scale:1.07; opacity:.9; text-shadow:4px 0 rgb(56 240 255 / .6),-4px 0 rgb(255 70 120 / .45); animation-timing-function:steps(1,end) }
+  30% { scale:.99; opacity:1; text-shadow:1px 0 rgb(56 240 255 / .55),-1px 0 rgb(255 70 120 / .4); animation-timing-function:steps(1,end) }
+  60%,100% { scale:1; text-shadow:var(--fringe),0 0 20px rgb(201 226 226 / .14) }
+}
+
+/* VENUE LOCK: a target confirmation. Brackets close on the register in three hard steps and hold.
+   The snap animation no longer holds its clip-path afterwards, or it would clip the brackets. */
+.venue {
+  animation:venue-snap 120ms steps(3,end) backwards;
+  transform:perspective(900px) rotateY(-5deg) rotateX(3deg); box-shadow:inset 0 1px 0 var(--lit),var(--extrude)
+}
+.venue::before {
+  content:""; position:absolute; inset:-11px; pointer-events:none; --c:linear-gradient(var(--txt),var(--txt));
+  background:var(--c) 0 0/16px 2px no-repeat,var(--c) 0 0/2px 16px no-repeat,var(--c) 100% 0/16px 2px no-repeat,var(--c) 100% 0/2px 16px no-repeat,
+    var(--c) 0 100%/16px 2px no-repeat,var(--c) 0 100%/2px 16px no-repeat,var(--c) 100% 100%/16px 2px no-repeat,var(--c) 100% 100%/2px 16px no-repeat;
+  animation:lock-close .42s backwards
+}
+@keyframes lock-close {
+  0% { transform:scale(1.22); opacity:.55; animation-timing-function:steps(1,end) }
+  30% { transform:scale(1.1); opacity:.8; animation-timing-function:steps(1,end) }
+  60% { transform:scale(1.03); opacity:1; animation-timing-function:steps(1,end) }
+  100% { transform:none; opacity:1 }
+}
+/* The one red mark in this beat: it is the danger, and it is confirmed. */
+.venue::after {
+  content:"LOCK CONFIRMED"; position:absolute; right:-2px; bottom:calc(100% + 14px); padding:1px 6px;
+  font-size:9px; font-weight:700; letter-spacing:.24em; line-height:1.4; color:var(--ink); background:var(--alarm);
+  animation:lock-tag .42s steps(1,end) backwards
+}
+@keyframes lock-tag { 0%,59% { visibility:hidden } 60%,100% { visibility:visible } }
+.denied .venue::after { content:none }
+
+/* ALLOW / REFUSE: machined keys. They come up out of the panel in two frames, then turn a degree
+   toward the pointer (fx.js sets --tx/--ty) and stop dead. */
+#choices .btn { transform:perspective(520px) rotateX(var(--ty,0deg)) rotateY(var(--tx,0deg)); box-shadow:inset 0 1px 0 var(--lit),0 2px 0 var(--x1),0 4px 0 var(--x3) }
+#choices .btn-refuse { box-shadow:inset 0 1px 0 rgb(255 255 255 / .55),0 2px 0 #1a8f9a,0 4px 0 #0c4a52 }
+#choices .btn:enabled:active { transform:perspective(520px) rotateX(var(--ty,0deg)) rotateY(var(--tx,0deg)) translateY(3px); box-shadow:inset 0 1px 0 var(--lit),0 1px 0 var(--x3) }
+#choices:not([hidden]) .btn { animation:key-up .14s backwards }
+@keyframes key-up {
+  0% { transform:perspective(520px) rotateX(18deg) translateY(10px); animation-timing-function:steps(1,end) }
+  50% { transform:perspective(520px) rotateX(6deg) translateY(3px); animation-timing-function:steps(1,end) }
+  100% { transform:perspective(520px) }
+}
+
+/* END CARD: the quietest frame. Nothing moves; two hairline corner ticks hold the composition. */
+.credit { --t:linear-gradient(var(--line),var(--line)) }
+.d-fore>.credit,.end-scroll .credit {
+  padding:clamp(28px,6dvh,56px) 0;
+  background:var(--t) 0 0/14px 1px no-repeat,var(--t) 0 0/1px 14px no-repeat,var(--t) 100% 100%/14px 1px no-repeat,var(--t) 100% 100%/1px 14px no-repeat,var(--ink)
+}
+
+@media (prefers-reduced-motion:reduce) {
+  :is(.scene-open .fp,.panel,.ask-vis>.panel,.risk__item,.profile,.why__tally,.statement,.venue,#choices .btn) { transform:none!important }
+  .venue::before { transform:none!important }
+  .statement__line { scale:none!important }
+  .venue::after { visibility:visible }
+}

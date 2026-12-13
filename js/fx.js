@@ -46,21 +46,28 @@ export const Ticker = (() => {
 })();
 
 /* -------------------------------------------------------------- Parallax */
-// One eased pointer value. Five depth factors. translate3d only.
-// shortcut: touch/pointer only. Device motion/orientation is deliberately NOT used:
-// on iOS it needs a permission dialog, and this piece only asks for what it is about.
+// One eased pointer value. Five depth factors. translate3d only (plus a degree of rotation on the
+// scene layers, so panels sit in space). Device tilt drives it where the browser hands it over
+// without asking (Android); everywhere else, pointer/touch.
+// shortcut: tilt is only ever LISTENED for. DeviceOrientationEvent.requestPermission() is never
+// called, so iOS shows no dialog and simply falls back to touch. This piece only asks for what it is about.
 export const Parallax = (() => {
-  const A = 12;                       // px of travel at factor 1.0
+  const A = 14;                       // px of travel at factor 1.0
   let tx = 0, ty = 0, x = 0, y = 0, awake = false, enabled = true;
-  let fixed = [], scene = [];
-  function target(cx, cy) {
+  let fixed = [], scene = [], gb = null, bb = null;
+  function target(nx, ny) {
     if (!enabled || RM) return;
-    tx = clamp((cx / innerWidth) * 2 - 1, -1, 1);
-    ty = clamp((cy / innerHeight) * 2 - 1, -1, 1);
+    if (Math.abs(nx - tx) < 0.006 && Math.abs(ny - ty) < 0.006) return;   // hand tremor is not input
+    tx = nx; ty = ny;
     wake();
   }
+  function point(cx, cy) { target(clamp((cx / innerWidth) * 2 - 1, -1, 1), clamp((cy / innerHeight) * 2 - 1, -1, 1)); }
   function apply(list) {
-    for (const L of list) L.el.style.transform = `translate3d(${(-x * A * L.f).toFixed(2)}px,${(-y * A * L.f).toFixed(2)}px,0)`;
+    for (const L of list) {
+      let t = `translate3d(${(-x * A * L.f).toFixed(2)}px,${(-y * A * L.f).toFixed(2)}px,${L.z || 0}px)`;
+      if (L.r) t += ` rotateX(${(y * L.r).toFixed(3)}deg) rotateY(${(-x * L.r).toFixed(3)}deg)`;
+      L.el.style.transform = t;
+    }
   }
   function step() {
     x += (tx - x) * 0.075; y += (ty - y) * 0.075;
@@ -76,25 +83,40 @@ export const Parallax = (() => {
     awake = false; Ticker.remove(step);
     for (const L of [...fixed, ...scene]) L.el.style.willChange = '';
   }
-  addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') target(e.clientX, e.clientY); }, { passive: true });
-  addEventListener('pointerdown', (e) => target(e.clientX, e.clientY), { passive: true });
-  addEventListener('touchmove', (e) => { const t = e.touches[0]; if (t) target(t.clientX, t.clientY); }, { passive: true });
-  addEventListener('touchend', () => { tx *= 0.4; ty *= 0.4; wake(); }, { passive: true });
+  addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') point(e.clientX, e.clientY); }, { passive: true });
+  addEventListener('pointerdown', (e) => point(e.clientX, e.clientY), { passive: true });
+  addEventListener('touchmove', (e) => { const t = e.touches[0]; if (t) point(t.clientX, t.clientY); }, { passive: true });
+  addEventListener('touchend', () => { if (gb == null) target(tx * 0.4, ty * 0.4); }, { passive: true });
+  addEventListener('deviceorientation', (e) => {
+    if (e.gamma == null || e.beta == null) return;
+    if (gb == null) { gb = e.gamma; bb = e.beta; }
+    gb += (e.gamma - gb) * 0.006; bb += (e.beta - bb) * 0.006;        // slow re-centre on how it is held
+    target(clamp((e.gamma - gb) / 16, -1, 1), clamp((e.beta - bb) / 16, -1, 1));
+  }, { passive: true });
   return {
     setFixed(list) { fixed = [...list, { el: document.getElementById('far'), f: 0.04 }].filter((l) => l.el); apply(fixed); },
-    setScene(list) { scene = list.filter((l) => l.el); apply(scene); if (awake) for (const L of scene) L.el.style.willChange = 'transform'; },
+    // Scene layers sit at depth: near behind fore, each turning a little toward the viewer.
+    setScene(list) {
+      scene = list.filter((l) => l.el).map((l) => ({ ...l, z: l.z ?? (l.f < 1 ? -36 : 0), r: l.r ?? (l.f < 1 ? 0.9 : 1.5) }));
+      apply(scene);
+      if (awake) for (const L of scene) L.el.style.willChange = 'transform';
+    },
     enable(on) { enabled = !!on; if (!on) { tx = ty = x = y = 0; apply(fixed); apply(scene); } },
     value() { return [x, y]; },
   };
 })();
 
 /* --------------------------------------------------------------- Scene3D */
-// The one WebGL layer: a single fullscreen triangle, one draw call per frame.
-// §21.1: a dark city seen from above at a tilt — an isometric street grid on a receding ground
-// plane, lots with rim-lit blocks and a few lit windows, network links that snap between street
-// intersections and vanish, constant-speed traffic dots (never in the middle third, where text
-// lands), and faint code columns at peak density. Everything scales from one uniform: uDen.
-// Lines thin with distance in-shader instead of a CSS blur on an animated canvas.
+// The one WebGL layer: a single fullscreen triangle, one draw call per frame (capped at 30/s;
+// the drift is slow enough that nobody can see the difference, and a phone GPU can).
+// §21.1: a city at night seen from a tower, in perspective. Every pixel traces a ray through an
+// isometric heightfield of lots: podiums, towers with setback crowns, a lit face and a dark face,
+// window grids that switch on and off over minutes. Streets at two weights with streetlights and
+// constant-speed traffic, a river with bridges, parks, districts at different densities. Haze far,
+// crisp near. The machine works on top of it: links that snap between intersections, lock and
+// vanish; a stepped scan band crossing a district; a ground ring that acquires a vehicle and loses it.
+// Tilt/pointer changes the viewing angle itself, so towers move against the streets (real parallax).
+// Everything scales from one uniform: uDen. Nothing here is a real place.
 const VERT = 'attribute vec2 aP;void main(){gl_Position=vec4(aP,0.0,1.0);}';
 const FRAG = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
@@ -102,122 +124,309 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-uniform vec2 uRes; uniform float uTime; uniform float uPhase; uniform vec2 uPtr; uniform vec2 uDrift;
+uniform vec2 uRes; uniform float uTime; uniform vec2 uCam; uniform vec2 uLean;
 uniform float uDen; uniform float uHush; uniform float uCol; uniform float uHeat; uniform vec3 uTint;
-float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float code(vec2 uv,float n,float spd,float seed,float th){
-  float ci=floor(uv.x*n);
-  float rc=h21(vec2(ci,seed));
-  float yy=uv.y+uPhase*spd*(0.4+rc)+rc*9.0;
-  float tr=pow(1.0-fract(yy*0.9),7.0);
-  float rows=n*1.7;
-  float gi=floor(yy*rows);
-  float g=step(0.28,fract(yy*rows))*step(0.32,h21(vec2(ci+seed,gi+floor(uTime*3.0+rc*5.0))));
-  float cx=abs(fract(uv.x*n)-0.5);
-  return step(th,rc)*tr*g*smoothstep(0.36,0.14,cx);
+uniform vec4 uTgt; uniform vec4 uScan; uniform vec4 uL[6];
+const float A=0.866, B=0.5, EY=0.84, HM=4.4, ZM=20.0, KP=0.5;
+float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float riverV(float u){return 5.0+5.0*sin(u*0.067)+2.0*sin(u*0.18+2.0);}
+float setb(float i){return mod(i,12.0)<0.5?0.42:(mod(i,3.0)<0.5?0.22:0.06);}
+float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-6),0.0,1.0);return length(pa-ba*h);}
+// Lot c: footprint fp, and hk = (podium h, tower h, tower inset, class). class: 1 industrial,
+// 2 housing, 3 commercial; -1 water/bank, -2 park, -3 open lot.
+void lot(vec2 c,out vec4 fp,out vec4 hk){
+  float dh=h21(floor(c/12.0)+71.0);
+  vec2 co=floor(c/36.0);
+  vec2 dd=c+0.5-(co+0.5)*36.0-(vec2(h21(co+3.0),h21(co+8.0))-0.5)*16.0;
+  float core=step(0.3,h21(co+5.0))*exp(-dot(dd,dd)/160.0);
+  float hl=h21(c), h2=h21(c+13.7);
+  fp=vec4(c.x+setb(c.x),c.y+setb(c.y),c.x+1.0-setb(c.x+1.0),c.y+1.0-setb(c.y+1.0));
+  hk=vec4(0.0);
+  if(abs(c.y+0.5-riverV(c.x+0.5))<2.4){hk.w=-1.0;return;}
+  if(dh<0.11&&core<0.3){hk.w=-2.0;return;}
+  if(hl<0.05){hk.w=-3.0;return;}
+  if(dh<0.27&&core<0.3){hk.x=0.07+0.13*hl;hk.w=1.0;return;}
+  if(core>0.18&&h2>0.22){hk.x=0.22+0.22*h2;hk.y=min(HM-0.1,0.6+core*(0.9+3.1*hl*hl));hk.z=0.09+0.13*h2;hk.w=3.0;return;}
+  hk.x=0.1+0.62*hl*hl*hl+0.16*h2+core*0.75;hk.w=2.0;
 }
-float seg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-4),0.0,1.0);return length(pa-ba*h);}
-vec2 ground(vec2 s){float z=1.0/(0.95-s.y);vec2 g=vec2(s.x*z,z)*30.0;return vec2(g.x-g.y,g.x+g.y)*0.7071;}
+float box(vec2 g,vec2 D,vec2 b0,vec2 b1,float h,out float f){
+  vec2 lo=(g-b1)/D, hi=(g-b0)/D;
+  float zt=min(hi.x,hi.y);
+  float zh=min(h,zt), zl=max(0.0,max(lo.x,lo.y));
+  f=h<=zt?0.0:(hi.x<hi.y?1.0:2.0);
+  return zl<=zh?zh:-1.0;
+}
 void main(){
-  vec2 uv=gl_FragCoord.xy/uRes;
   vec2 p=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
-  float tick=floor(uTime*14.0);
-  float tear=step(0.9,h21(vec2(floor(gl_FragCoord.y/7.0),tick)))*uHush;
-  p.x+=tear*0.03*(h21(vec2(tick,3.0))-0.5);
-  vec2 c=uPtr*vec2(-0.05,0.05)+uDrift*0.025;
-  vec2 s=p-c;
-  s.y*=1.0+uCol*30.0;
-  s.y=min(s.y,0.9);
-  float z=1.0/(0.95-s.y);
-  vec2 dr=vec2(uPhase*0.9,uPhase*0.35);
-  vec2 r=ground(s)+dr;
-  float pw=30.0*z*max(z,1.0)/uRes.y;
-  float fog=min(1.0,exp(-(z-0.69)*0.8));
-  vec2 fs=abs(fract(r*0.25+0.5)-0.5)*4.0;
-  float street=1.0-smoothstep(pw*0.5,pw*1.5,min(fs.x,fs.y));
-  vec2 fl=abs(fract(r+0.5)-0.5);
-  float lot=(1.0-smoothstep(pw*0.3,pw*1.1,min(fl.x,fl.y)))*0.09;
-  vec2 id=floor(r);
-  float hb=h21(id+vec2(17.0,3.0));
-  vec2 lf=fract(r)-0.5;
-  float d=max(abs(lf.x),abs(lf.y));
-  float bld=step(0.22,hb)*step(0.16,h21(floor(r*0.25)+5.0));   // some blocks are parks: no buildings
-  float dist=0.55+0.9*h21(floor(r*0.125)+11.0);                   // districts: some brighter than others
-  float rim=(1.0-smoothstep(pw*0.4,pw*1.3,abs(d-0.34)))*bld*(0.2+0.6*hb)*dist;
-  // Extrusion: tall lots get a roof outline sampled one storey up the screen (nearer = taller),
-  // so footprint + roof read as wireframe blocks. Two tiers. No geometry, two extra samples.
-  float roof=0.0;
-  for(int t=0;t<2;t++){
-    vec2 r2=ground(s-vec2(0.0,(0.026+float(t)*0.03)/z))+dr;
-    vec2 i2=floor(r2);
-    float h2=h21(i2+vec2(17.0,3.0))*step(0.16,h21(floor(r2*0.25)+5.0));
-    vec2 l2=fract(r2)-0.5;
-    float d2=max(abs(l2.x),abs(l2.y));
-    float tall=step(0.62+float(t)*0.22,h2);
-    roof=max(roof,tall*(1.0-smoothstep(pw*0.4,pw*1.4,abs(d2-0.34)))+tall*step(d2,0.34)*0.07);
+  float tick=floor(uTime*12.0);
+  float tear=step(0.93,h21(vec2(floor(gl_FragCoord.y/6.0),tick)))*uHush;
+  p.x+=tear*0.02*(h21(vec2(tick,3.0))-0.5);
+  vec2 sp=p;
+  p.y*=1.0+uCol*30.0;
+  float on=smoothstep(0.0,0.2,uDen)*(1.0-uCol);
+  vec3 col=vec3(0.0);
+  if(on>0.002){
+  vec2 q=vec2(p.x*(1.0+KP*p.y),p.y+0.5*KP*p.y*p.y)*ZM;
+  float pxq=ZM*(1.0+KP*p.y)/uRes.y, pg=pxq*1.05, pz=pxq/EY;
+  vec2 g0=uCam+vec2(q.x/(2.0*A)+q.y/(2.0*B),-q.x/(2.0*A)+q.y/(2.0*B));
+  float ex=uLean.x+p.x*0.55, ey=EY+uLean.y;
+  vec2 D=vec2(ex/(2.0*A)+ey/(2.0*B),-ex/(2.0*A)+ey/(2.0*B));
+  vec2 ro=g0-D*HM, rd=D*HM;
+  vec2 cell=floor(ro), tD=1.0/rd, tM=(cell+1.0-ro)*tD;
+  float hz=-1.0, fc=0.0, bh=0.0, kc=0.0, tw=0.0;
+  vec2 b0=vec2(0.0), b1=vec2(0.0), hcell=vec2(0.0);
+  vec4 fp, hk;
+  for(int i=0;i<13;i++){
+    lot(cell,fp,hk);
+    if(hk.x>0.0){
+      float f1,f2=0.0,z2=-1.0;
+      float z1=box(g0,D,fp.xy,fp.zw,hk.x,f1);
+      if(hk.y>0.0) z2=box(g0,D,fp.xy+hk.z,fp.zw-hk.z,hk.y,f2);
+      if(max(z1,z2)>=0.0){
+        hcell=cell;kc=hk.w;
+        if(z2>z1){hz=z2;fc=f2;bh=hk.y;b0=fp.xy+hk.z;b1=fp.zw-hk.z;tw=1.0;}
+        else{hz=z1;fc=f1;bh=hk.x;b0=fp.xy;b1=fp.zw;}
+        break;
+      }
+    }
+    if(min(tM.x,tM.y)>1.0)break;
+    if(tM.x<tM.y){cell.x+=1.0;tM.x+=tD.x;}else{cell.y+=1.0;tM.y+=tD.y;}
   }
-  float fill=step(d,0.34)*bld*(0.03+0.08*hb);
-  vec2 wq=(lf+0.34)*6.0;
-  vec2 wf=fract(wq)-0.5;
-  float win=step(0.94,h21(id*7.1+floor(wq)+floor(uTime*0.25+hb*9.0)))*step(d,0.3)*bld
-           *step(max(abs(wf.x),abs(wf.y)),0.22)*smoothstep(2.3,1.1,z);
-  vec2 cn=floor((ground(vec2(0.0,0.05))+dr)*0.25)*4.0;
-  float lk=0.0, nd=0.0;
+  float surf=0.0, edge=0.0, win=0.0, warm=0.0, glow=0.0, hud=0.0;
+  float fog=smoothstep(-0.12,0.6,p.y);
+  vec2 gp=g0;
+  float scan=0.0, sfront=0.0;
+  if(hz>=0.0){
+    gp=g0-D*hz;
+    if(fc<0.5){                                   // roof
+      vec2 e2=min(gp-b0,b1-gp);
+      float e=min(e2.x,e2.y);
+      float fr=min(gp.x-b0.x,gp.y-b0.y);
+      surf=0.022+0.05*h21(hcell+2.0)*h21(hcell+6.0)+bh*0.006;
+      edge=(1.0-smoothstep(pg*0.4,pg*1.5,e))*0.3+(1.0-smoothstep(pg*0.4,pg*1.5,fr))*0.45;
+      if(tw>0.5){
+        float cr=abs(e-0.07);                       // setback crown
+        edge+=(1.0-smoothstep(pg*0.3,pg*1.3,cr))*0.22;
+        vec2 cc=(b0+b1)*0.5;                        // beacon on the tallest, slow, white, never red
+        float bk=step(3.0,bh)*step(fract(uTime*0.5+h21(hcell)),0.12);
+        glow+=bk*(1.0-smoothstep(pg*0.8,pg*2.6,length(gp-cc)))*1.4;
+      }
+    }else{
+      float lit=fc<1.5?1.0:0.0;
+      float al=lit>0.5?gp.y-b0.y:gp.x-b0.x;
+      float wl=lit>0.5?b1.y-b0.y:b1.x-b0.x;
+      surf=lit>0.5?0.074:0.026;
+      surf*=0.7+0.3*clamp(hz/max(bh,0.01),0.0,1.0)+0.25*(1.0-smoothstep(0.0,0.06,hz));
+      edge=(1.0-smoothstep(pg*0.4,pg*1.5,al))*(lit>0.5?0.6:0.42)
+          +(1.0-smoothstep(pz*0.4,pz*1.5,bh-hz))*(lit>0.5?0.5:0.3)
+          +(1.0-smoothstep(pg*0.4,pg*1.5,wl-al))*0.12;
+      float FH=kc<1.5?0.15:0.095, CW=kc<1.5?0.2:0.1;
+      vec2 wc=vec2(al/CW,hz/FH), wf=fract(wc), wi=floor(wc);
+      float inw=step(0.26,wf.x)*step(wf.x,0.74)*step(0.3,wf.y)*step(wf.y,0.74)
+               *step(0.9,wi.y)*step(CW*0.5,al)*step(CW*0.5,wl-al)*step(FH*0.6,bh-hz);
+      vec2 wid=wi+hcell*vec2(7.13,3.71)+fc*17.0+tw*31.0;
+      float rate=kc>2.5?0.5:(kc>1.5?0.36:0.08);
+      rate*=0.75+0.5*h21(hcell+9.0);
+      float slot=floor(uTime/(9.0+26.0*h21(wid+2.0))+h21(wid)*9.0);
+      float flo=h21(vec2(wi.y,hcell.x*3.0+hcell.y+fc+slot*0.31));
+      float isOn=step(1.0-rate,0.55*flo+0.45*h21(wid+slot*1.37));
+      float wsz=CW/pg;
+      win=inw*isOn*smoothstep(1.4,3.2,wsz)*(0.55+0.45*h21(wid+5.0))*(lit>0.5?1.0:0.8);
+      warm=step(0.8,h21(wid+11.0))*step(kc,2.5);
+    }
+  }else{                                          // ground
+    vec2 c0=floor(g0), f0=fract(g0);
+    float bu=f0.x<0.5?c0.x:c0.x+1.0, du=min(f0.x,1.0-f0.x);
+    float bv=f0.y<0.5?c0.y:c0.y+1.0, dv=min(f0.y,1.0-f0.y);
+    float su=setb(bu), sv=setb(bv);
+    float onU=step(du,su)*step(0.1,su), onV=step(dv,sv)*step(0.1,sv);
+    float artU=onU*step(0.3,su), artV=onV*step(0.3,sv);
+    float rdd=abs(g0.y-riverV(g0.x));
+    float water=1.0-smoothstep(1.9-pg,1.9+pg,rdd);
+    float art=max(artU,artV);
+    float street=max(onU,onV)*(1.0-water*(1.0-art));
+    lot(c0,fp,hk);
+    surf=0.011;
+    if(hk.w<-1.5&&hk.w>-2.5){                     // park: tree canopy, dark and dotted
+      vec2 tc=g0/0.21, tf=fract(tc)-0.5, ti=floor(tc);
+      vec2 jo=(vec2(h21(ti),h21(ti+4.0))-0.5)*0.5;
+      surf=0.016+0.03*(1.0-smoothstep(0.18,0.34,length(tf-jo)))*step(0.25,h21(ti+7.0));
+    }
+    if(hk.w<-2.5) surf=0.02+0.025*step(0.9,fract(g0.x*7.0))*step(0.2,fract(g0.y*2.0));   // open lot
+    float curb=max(onU*(1.0-smoothstep(pg*0.3,pg*1.3,abs(du-su))),onV*(1.0-smoothstep(pg*0.3,pg*1.3,abs(dv-sv))));
+    float cl=max(artU*(1.0-smoothstep(pg*0.2,pg*1.1,abs(du-0.035))),artV*(1.0-smoothstep(pg*0.2,pg*1.1,abs(dv-0.035))));
+    surf+=street*(0.055+art*0.07);
+    edge+=curb*0.16+cl*0.18*(0.5+0.5*step(0.5,fract((onU>0.5?g0.y:g0.x)*3.0)));
+    // streetlights along the kerb
+    float ls=onU>0.5?g0.y:g0.x, ld=onU>0.5?abs(du-su*0.8):abs(dv-sv*0.8);
+    float lp=length(vec2((fract(ls/0.55)-0.5)*0.55,ld));
+    glow+=street*(1.0-smoothstep(pg*0.6,pg*1.8,lp))*(0.35+art*0.4);
+    glow+=street*(1.0-smoothstep(0.0,0.16,lp))*0.06;
+    // traffic: constant speed, no easing, dim; heavier on the arterials
+    float o=onU>0.5?g0.x-bu:g0.y-bv, sb=onU>0.5?su:sv, alg=onU>0.5?g0.y:g0.x;
+    float dir=sign(o), lane=abs(abs(o)-sb*0.5);
+    float pr=art>0.5?2.0:4.6, sh=h21(vec2(onU>0.5?bu:bv,onU>0.5?3.0:9.0)+dir);
+    float pc=fract((alg-dir*uTime*(art>0.5?0.95:0.6))/pr+sh)*pr;
+    float car=street*(1.0-smoothstep(0.03,0.05,lane))*step(pc,0.17)*step(0.15,sh+art);
+    glow+=car*(0.45+0.9*step(0.12,pc));
+    // the target, on the ground: a vehicle and the ring that acquires it
+    vec2 tg=uTgt.xy-g0;
+    float tdist=length(tg);
+    if(uTgt.z>0.5){
+      glow+=(1.0-smoothstep(0.03,0.06,tdist))*1.6;
+      float rr=uTgt.w;
+      hud+=(1.0-smoothstep(pg*0.4,pg*1.5,abs(tdist-rr)))*0.9;
+      hud+=step(1.5,uTgt.z)*(1.0-smoothstep(pg*0.4,pg*1.5,abs(tdist-rr*2.2)))*step(0.5,fract(atan(tg.y,tg.x)*3.8))*0.5;
+    }
+    // water: near black, bank lines, glints, the bridges carry the arterials
+    float bank=(1.0-smoothstep(pg*0.3,pg*1.4,abs(rdd-1.9)))*(1.0-art);
+    float gl=step(0.985,h21(floor(vec2(g0.x*2.6-g0.y*0.6,g0.y*11.0))+floor(uTime*1.3)));
+    surf=mix(surf,0.006+gl*0.12,water*(1.0-street));
+    edge+=bank*0.22;
+  }
+  // scan band: a stepped front crossing one district; edges, floors and lot lines light up inside it
+  float sline=0.0;
+  if(uScan.y>0.5){
+    float x=gp.x;
+    scan=step(uScan.x-1.6,x)*step(x,uScan.x)*step(abs(gp.y-uScan.z),uScan.w);
+    sfront=scan*(1.0-smoothstep(pg*0.4,pg*1.6,uScan.x-x));
+    if(hz>=0.0&&fc>0.5){float fh=fract(hz/0.19);sline=1.0-smoothstep(pz*0.3,pz*1.3,min(fh,1.0-fh)*0.19);}
+    else{vec2 lf=fract(gp);sline=1.0-smoothstep(pg*0.3,pg*1.3,min(min(lf.x,1.0-lf.x),min(lf.y,1.0-lf.y)));}
+  }
+  // haze far, crisp near
+  float det=1.0-fog*0.6;
+  vec3 steel=vec3(0.5,0.74,0.86);
+  vec3 wcol=mix(mix(uTint,vec3(1.0),0.72),vec3(1.0,0.74,0.42),warm);
+  col=steel*surf*(1.0-fog*0.35)
+     +mix(steel,uTint,0.4)*edge*0.58*det
+     +wcol*win*0.62*det
+     +mix(vec3(0.9,0.96,1.0),uTint,0.25)*glow*0.5*det
+     +uTint*(hud*0.7+scan*(edge*0.9+sline*0.3+0.02)+sfront*0.6);
+  col=mix(col,vec3(0.016,0.027,0.036)+uTint*0.01,fog*0.5);
+  col*=mix(0.7,1.12,clamp(uDen,0.0,1.0))*(1.0-uHush*0.4)*(1.0+0.15*clamp(uDen-1.0,0.0,0.25)*4.0)*on;
+  }
+  // network links: drawn in screen space, routed along the street axes, then a lock, then gone
+  float lk=0.0;
+  float px1=1.0/uRes.y;
   for(int k=0;k<3;k++){
-    float fk=float(k);
-    float tt=uTime*(0.55+fk*0.17)+fk*0.37;
-    float sl=floor(tt), f=fract(tt);
-    float vis=step(f,0.3)*(f<0.08?1.0:0.5);
-    vec2 a=cn+(floor(vec2(h21(vec2(sl,fk)),h21(vec2(fk,sl+1.0)))*7.0)-3.0)*4.0;
-    vec2 b=cn+(floor(vec2(h21(vec2(sl,fk+9.0)),h21(vec2(fk+9.0,sl+2.0)))*7.0)-3.0)*4.0;
-    vec2 m=vec2(b.x,a.y);
-    float dd=k==2?seg(r,a,b):min(seg(r,a,m),seg(r,m,b));
-    lk=max(lk,(1.0-smoothstep(pw*0.5,pw*1.6,dd))*vis);
-    vec2 da=abs(r-a), db=abs(r-b);
-    float dn=min(max(da.x,da.y),max(db.x,db.y));
-    nd=max(nd,(step(dn,0.12)+step(abs(dn-0.42),0.04))*vis);
+    vec4 L0=uL[k*2], L1=uL[k*2+1];
+    float f=L1.z;
+    if(f<0.0) continue;
+    vec2 a=L0.xy, c=L0.zw, b=L1.xy;
+    float l1=length(c-a), l2=length(b-c);
+    float R=(l1+l2)*min(1.0,floor(f/0.12*3.0+1.0)/3.0);
+    float d=seg(sp,a,a+(c-a)*clamp(R/max(l1,1e-4),0.0,1.0));
+    if(R>l1) d=min(d,seg(sp,c,c+(b-c)*clamp((R-l1)/max(l2,1e-4),0.0,1.0)));
+    float vis=step(f,0.8);
+    lk+=(1.0-smoothstep(px1*0.4,px1*1.4,d))*vis*0.55;
+    float pt=fract((f-0.12)/0.34)*(l1+l2);
+    vec2 pk=pt<l1?a+(c-a)*pt/max(l1,1e-4):c+(b-c)*(pt-l1)/max(l2,1e-4);
+    vec2 dk=abs(sp-pk);
+    lk+=step(0.12,f)*step(f,0.62)*step(max(dk.x,dk.y),px1*1.6)*1.2;
+    vec2 da=abs(sp-a), db=abs(sp-b);
+    lk+=vis*step(max(da.x,da.y),px1*2.0)*0.9;
+    float m=max(db.x,db.y), s=px1*7.0;
+    float bl=step(0.6,f)*vis*step(0.5,fract((f-0.6)*10.0+0.5));
+    lk+=bl*(1.0-smoothstep(px1*0.3,px1*1.3,abs(m-s)))*step(s*0.45,min(db.x,db.y))*1.1;
+    lk+=step(0.62,f)*vis*step(m,px1*2.2)*1.0;
   }
-  float ia=floor(r.x*0.25+0.5);
-  float pa=3.0+5.0*h21(vec2(ia,2.0));
-  float sa=h21(vec2(ia,1.0))>0.5?1.0:-1.0;
-  float ca=fract((r.y-sa*uTime*1.4+h21(vec2(ia,3.0))*pa)/pa)*pa;
-  float ib=floor(r.y*0.25+0.5);
-  float pb=3.0+5.0*h21(vec2(ib,5.0));
-  float sb=h21(vec2(ib,4.0))>0.5?1.0:-1.0;
-  float cb=fract((r.x-sb*uTime*1.4+h21(vec2(ib,6.0))*pb)/pb)*pb;
-  float car=max(step(fs.x,0.09)*step(ca,0.2),step(fs.y,0.09)*step(cb,0.2));
-  car*=step(0.1667,abs(uv.y-0.5))*smoothstep(2.4,1.2,z);
-  float cd=code(uv+uPtr*0.02,20.0,0.16,37.0,0.9-uDen*0.08)*smoothstep(0.65,0.9,uDen);
-  float breath=0.85+0.15*sin(uTime*0.45);
-  float line=exp(-abs(p.y)*160.0)*smoothstep(0.95,0.1,abs(p.x))*(0.6+0.4*sin(uTime*0.9));
-  float k2=1.0-uCol;
-  float on=smoothstep(0.0,0.2,uDen);
-  float city=(street*0.6*breath+lot+rim*0.5+roof*0.75*dist+fill+win*0.8)*fog;
-  float L=(city+(lk*1.1+nd)*(0.4+0.6*fog)+car*0.85)*on*k2+cd*0.3*k2;
-  float gain=mix(0.22,0.6,uDen)*(1.0-uHush*0.45);
-  vec3 col=uTint*min(L,1.4)*gain+uTint*line*0.38*uCol;
-  col+=vec3(1.0,0.18,0.33)*uHeat*street*fog*on*0.14*k2;
-  col*=smoothstep(1.3,0.25,length(p));
-  col=min(col,vec3(0.55));
+  col+=uTint*lk*(0.55+0.45*on)*smoothstep(0.0,0.2,uDen)*(1.0-uHush*0.5)*(1.0-uCol);
+  float line=exp(-abs(sp.y)*160.0)*smoothstep(0.95,0.1,abs(sp.x));
+  col+=uTint*line*0.38*uCol;
+  col*=smoothstep(1.25,0.3,length(sp*vec2(1.25,1.0)));
+  col=min(col,vec3(0.85));
   gl_FragColor=vec4(col,max(col.r,max(col.g,col.b)));
 }`;
 
+// The same projection on the CPU, so the DOM reticle and the links land exactly where the shader
+// draws. Ground (u,v) at street level -> canvas p-space (y up, units of canvas height).
+const CITY = { A: 0.866, B: 0.5, ZM: 20, KP: 0.5 };
+function cityP(cam, gu, gv, col = 0) {
+  const du = gu - cam[0], dv = gv - cam[1];
+  const qx = CITY.A * (du - dv) / CITY.ZM, qy = CITY.B * (du + dv) / CITY.ZM;
+  const py = (-1 + Math.sqrt(Math.max(0, 1 + 2 * CITY.KP * qy))) / CITY.KP;
+  return [qx / (1 + CITY.KP * py), py / (1 + col * 30)];
+}
+function cityG(cam, px, py) {                    // inverse: p-space -> ground at street level
+  const qx = px * (1 + CITY.KP * py) * CITY.ZM, qy = (py + 0.5 * CITY.KP * py * py) * CITY.ZM;
+  return [cam[0] + qx / (2 * CITY.A) + qy / (2 * CITY.B), cam[1] - qx / (2 * CITY.A) + qy / (2 * CITY.B)];
+}
+
 export const Scene3D = (() => {
   let gl = null, canvas = null, ok = false, U = {}, scale = 1, halved = false, paused = false;
-  let avg = 16.7, slowFor = 0, warm = 0, drawsLast = 0, phase = 0;
+  let avg = 16.7, slowFor = 0, warm = 0, drawsLast = 0, lastDraw = 0, blank = false;
+  const cam = [3.5, -6.5], ce = [3.5, -6.5];      // cam drifts; ce = cam + the parallax offset actually drawn
   const cur = { den: 0, hush: 0, col: 0, heat: 0, tint: [0.22, 0.94, 1] };
   const tgt = { den: 0, hush: 0, col: 0, heat: 0, tint: [0.22, 0.94, 1] };
   let onLow = null;
   const dpr = () => Math.min(window.devicePixelRatio || 1, 1.5) * scale;
-
+  // The surveillance director: three link slots, one target, one scan band. Times in ms.
+  const links = [0, 1, 2].map((i) => ({ t0: 0, dur: 1, next: 600 + i * 1300, a: [0, 0], b: [0, 0] }));
+  const T = { t0: -1e9, g: [0, 0], dir: [0, 0], period: 12000, id: '0000', left: false };
+  const S = { t0: -1e9, u0: 0, vc: 0 };
+  const LU = new Float32Array(24);
+  const snap3 = (n) => Math.round(n / 3) * 3;
+  function startTarget(now) {
+    const top = Math.random() < 0.6;
+    const aspect = (canvas.clientWidth || innerWidth) / (canvas.clientHeight || innerHeight);
+    const px = rnd(-0.5, 0.5) * aspect * 0.7, py = top ? rnd(0.18, 0.34) : rnd(-0.36, -0.22);
+    const g = cityG(ce, px, py);
+    const alongV = Math.random() < 0.5, d = Math.random() < 0.5 ? 1 : -1;
+    const lane = 0.075 * d;
+    T.g = alongV ? [snap3(g[0]) + lane, g[1]] : [g[0], snap3(g[1]) + lane];
+    T.dir = alongV ? [0, d] : [d, 0];
+    T.t0 = now;
+    T.period = rnd(10500, 14000) * (1 - cur.heat * 0.3);
+    T.id = hash(`${now | 0}`).toString(16).toUpperCase().slice(0, 4);
+  }
+  function direct(now) {
+    // links
+    const active = cur.den < 0.3 ? 1 : cur.den < 0.8 ? 2 : 3;
+    for (let i = 0; i < 3; i++) {
+      const L = links[i];
+      let f = -1;
+      if (i < active && now >= L.next && now > L.t0 + L.dur) {
+        const ax = snap3(ce[0] + rnd(-7, 7)), ay = snap3(ce[1] + rnd(-7, 7));
+        let bx = snap3(ce[0] + rnd(-7, 7)), by = snap3(ce[1] + rnd(-7, 7));
+        if (bx === ax) bx += 6; if (by === ay) by -= 6;
+        L.a = [ax, ay]; L.b = [bx, by]; L.t0 = now; L.dur = rnd(2600, 3600);
+        L.next = now + L.dur + rnd(400, 2200) * (1.3 - cur.heat * 0.5);
+      }
+      if (now >= L.t0 && now <= L.t0 + L.dur) f = (now - L.t0) / L.dur;
+      const a = cityP(ce, L.a[0], L.a[1], cur.col), c = cityP(ce, L.a[0], L.b[1], cur.col), b = cityP(ce, L.b[0], L.b[1], cur.col);
+      LU.set([a[0], a[1], c[0], c[1], b[0], b[1], f, 0], i * 8);
+    }
+    // target: idle -> acquire in three hard steps -> locked -> lost (blinks where it was) -> idle
+    let el = now - T.t0;
+    if (el > T.period) { startTarget(now); el = 0; }
+    const speed = 0.5;
+    const g = [T.g[0] + T.dir[0] * speed * el / 1000, T.g[1] + T.dir[1] * speed * el / 1000];
+    let state = 0, ring = 0, wsz = 0, word = '';
+    if (el > 1600 && el < 2600) { const s = Math.min(2, Math.floor((el - 1600) / 330)); state = 1; ring = [1.3, 0.85, 0.5][s]; wsz = [44, 32, 22][s]; word = 'ACQUIRING'; }
+    else if (el >= 2600 && el < 6600) { state = 2; ring = 0.36; wsz = 18; word = 'LOCKED'; }
+    else if (el >= 6600 && el < 7600) { state = Math.floor((el - 6600) / 300) % 2 ? 0 : 3; ring = 0.36; wsz = 18; word = 'LOST'; }
+    if (state === 3) { const lt = 6600 / 1000 * speed; g[0] = T.g[0] + T.dir[0] * lt; g[1] = T.g[1] + T.dir[1] * lt; }
+    gl.uniform4f(U.uTgt, g[0], g[1], state === 3 ? 1 : state, ring);
+    const tp = cityP(ce, g[0], g[1], cur.col);
+    const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
+    const on = (state || (el >= 6600 && el < 7600)) && cur.col < 0.05 && cur.den > 0.05;
+    Watcher.follow(on ? { x: cw / 2 + tp[0] * ch - 2, y: ch / 2 - tp[1] * ch - 2, state: el >= 6600 ? (state ? 'lost' : 'lost off') : state === 2 ? 'lock' : 'acq', size: wsz, label: `VEH ${T.id} · ${word}` } : null);
+    // scan band: every ~12s, a stepped front crosses one district along the avenues
+    let se = now - S.t0;
+    if (se > 12500) { S.t0 = now; se = 0; S.u0 = ce[0] - 9; S.vc = ce[1] + rnd(-4, 4); }
+    const sOn = se < 5400 && cur.den > 0.25;
+    gl.uniform4f(U.uScan, S.u0 + Math.floor(se / 160) * 0.36, sOn ? 1 : 0, S.vc, 4.5);
+  }
   function resize() {
     if (!ok) return;
     const w = Math.max(1, Math.round(innerWidth * dpr())), h = Math.max(1, Math.round(innerHeight * dpr()));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
+    lastDraw = 0;
   }
   function fail() {
     ok = false; Ticker.remove(frame);
+    Watcher.follow(null);
     document.body.classList.add('no-gl');
   }
   function frame(now, dt) {
@@ -235,19 +444,32 @@ export const Scene3D = (() => {
     cur.col += (tgt.col - cur.col) * e * 1.4;
     cur.heat += (tgt.heat - cur.heat) * e;
     for (let i = 0; i < 3; i++) cur.tint[i] += (tgt.tint[i] - cur.tint[i]) * Math.min(1, e * 4);
-    phase = (phase + (dt / 1000) * (0.2 + cur.den * 1.25) * (1 - cur.hush * 0.55)) % 1000;
+    // the drift: forward over the city at constant speed, slower while a line is being read
+    const v = (0.1 + Math.min(cur.den, 1.25) * 0.42) * (1 - cur.hush * 0.5) * dt / 1000;
+    cam[0] += v * 0.62; cam[1] += v * 0.38;
+    if (cam[0] > 4000) { cam[0] -= 3600; cam[1] -= 3600 * 0.38 / 0.62; }
+    if (now - lastDraw < 31) return;                // 30 draws a second is plenty for a slow city
+    lastDraw = now;
+    if (cur.den < 0.004 && tgt.den < 0.004) {       // nothing to show: clear once, then rest
+      if (!blank) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); blank = true; Watcher.follow(null); }
+      drawsLast = 0;
+      return;
+    }
+    blank = false;
     const t = (now / 1000) % 900;
     const [px, py] = Parallax.value();
     gl.uniform2f(U.uRes, canvas.width, canvas.height);
     gl.uniform1f(U.uTime, t);
-    gl.uniform1f(U.uPhase, phase);
-    gl.uniform2f(U.uPtr, px, py);
-    gl.uniform2f(U.uDrift, Math.sin(t * 0.07), Math.cos(t * 0.053));
+    ce[0] = cam[0] + px * 0.5; ce[1] = cam[1] - px * 0.5;
+    gl.uniform2f(U.uCam, ce[0], ce[1]);
+    gl.uniform2f(U.uLean, px * 0.24 + Math.sin(t * 0.07) * 0.04, py * 0.07 + Math.cos(t * 0.053) * 0.02);
     gl.uniform1f(U.uDen, cur.den);
     gl.uniform1f(U.uHush, cur.hush);
     gl.uniform1f(U.uCol, cur.col);
     gl.uniform1f(U.uHeat, cur.heat);
     gl.uniform3f(U.uTint, cur.tint[0], cur.tint[1], cur.tint[2]);
+    direct(now);
+    gl.uniform4fv(U.uL, LU);
     gl.drawArrays(gl.TRIANGLES, 0, 3);   // the one draw call
     drawsLast = 1;
   }
@@ -273,13 +495,14 @@ export const Scene3D = (() => {
       const loc = gl.getAttribLocation(prog, 'aP');
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      for (const n of ['uRes', 'uTime', 'uPhase', 'uPtr', 'uDrift', 'uDen', 'uHush', 'uCol', 'uHeat', 'uTint']) U[n] = gl.getUniformLocation(prog, n);
+      for (const n of ['uRes', 'uTime', 'uCam', 'uLean', 'uDen', 'uHush', 'uCol', 'uHeat', 'uTint', 'uTgt', 'uScan']) U[n] = gl.getUniformLocation(prog, n);
+      U.uL = gl.getUniformLocation(prog, 'uL[0]') || gl.getUniformLocation(prog, 'uL');
     } catch { fail(); return false; }
     c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail(); }, false);
     ok = true;
     resize();
     addEventListener('resize', resize, { passive: true });
-    document.addEventListener('visibilitychange', () => { paused = document.hidden; warm = 0; slowFor = 0; avg = 16.7; });
+    document.addEventListener('visibilitychange', () => { paused = document.hidden; warm = 0; slowFor = 0; avg = 16.7; lastDraw = 0; });
     Ticker.add(frame);
     return true;
   }
@@ -293,6 +516,7 @@ export const Scene3D = (() => {
       if (o.heat != null) tgt.heat = clamp(o.heat, 0, 1);
       if (o.tint) tgt.tint = o.tint.slice(0, 3);
       if (o.snap) { cur.den = tgt.den; cur.hush = tgt.hush; cur.col = tgt.col; cur.heat = tgt.heat; cur.tint = tgt.tint.slice(); }
+      lastDraw = 0;
     },
     stop() { if (ok) fail(); },
     get ok() { return ok; },
@@ -336,7 +560,7 @@ export const Rain = (() => {
     if (acc < 50) return;
     const k = acc / 50; acc = 0;
     g.clearRect(0, 0, innerWidth, innerHeight);
-    const live = 0.12 + den * 0.7, churn = 0.04 + den * 0.3;
+    const live = 0.08 + den * 0.42, churn = 0.04 + den * 0.3;   // sparse: the city is the picture now
     for (const col of cols) {
       if (col.gate > live) continue;
       col.y += col.v * 7 * k * speed * (0.5 + den);
@@ -502,11 +726,13 @@ function telemetry() {
 
 /* --------------------------------------------------------------- Ambient */
 // §21.1 far-layer furniture the shader cannot do cheaply: 3–4 tiny CCTV tiles and a hex packet
-// strip. The tiles only ever show GENERATED static and wireframe silhouettes — no camera, no
-// person, no scene. 12fps, tiny 2D canvases, one Ticker subscriber. Decorative DOM on <body>.
+// strip. The tiles only ever show GENERATED static over wireframe geometry — a corridor, a lobby,
+// a car park — and now and then a wireframe figure with a box around it. No camera, no person,
+// no scene. 12fps, tiny 2D canvases, one Ticker subscriber. Decorative DOM on <body>.
 export const Ambient = (() => {
   let el = null, on = false, acc = 0, secAcc = 0, t0 = 0, resolveAt = 0, frameN = 0;
-  const tiles = [], TW = 56, TH = 38;
+  const tiles = [], TW = 64, TH = 40;
+  const ROOMS = ['CORR', 'LOBBY', 'P2', 'STAIR'];
   function build() {
     document.body.classList.add('city');
     el = document.createElement('div');
@@ -522,7 +748,7 @@ export const Ambient = (() => {
       f.append(c, cap);
       el.append(f);
       const g = c.getContext('2d');
-      tiles.push({ g, cap, img: g ? g.createImageData(TW, TH) : null, id: i + 1, res: 0, kind: i % 3 });
+      tiles.push({ g, f, cap, img: g ? g.createImageData(TW, TH) : null, id: i + 1, res: 0, kind: i % 3, walk: Math.random() });
     }
     const strip = document.createElement('div');
     strip.className = 'packets';
@@ -534,38 +760,59 @@ export const Ambient = (() => {
     el.append(strip);
     document.body.append(el);
     t0 = performance.now(); resolveAt = t0 + rnd(2500, 5000);
-    for (const t of tiles) { noise(t, 0.55); label(t, 0); }
+    for (const t of tiles) { draw(t, false); label(t, 0); }
   }
   function noise(t, amp) {
-    if (!t.img) return;
-    const d = new Uint32Array(t.img.data.buffer), roll = (frameN * 2) % TH;
+    const d = new Uint32Array(t.img.data.buffer), roll = (frameN * 3) % TH;
     for (let y = 0, i = 0; y < TH; y++) {
-      const band = Math.abs(y - roll) < 2 ? 1.7 : 1;
+      const band = Math.abs(y - roll) < 2 ? 1.8 : (y & 1 ? 0.8 : 1);
       for (let x = 0; x < TW; x++, i++) {
         const v = Math.min(255, Math.random() * amp * band * 255) | 0;
-        d[i] = 0xff000000 | (((v * 0.9) | 0) << 16) | (((v * 0.86) | 0) << 8) | ((v * 0.5) | 0);  // ABGR: cold grey-cyan
+        d[i] = 0xff000000 | (((v * 0.92) | 0) << 16) | (((v * 0.88) | 0) << 8) | ((v * 0.6) | 0);  // ABGR: cold grey-cyan
       }
     }
     t.g.putImageData(t.img, 0, 0);
   }
-  // Wireframe only: a frame, a head, shoulders, a lock box. Generated geometry, never footage.
-  function silhouette(t) {
-    noise(t, 0.22);
-    const g = t.g, x = 18 + (t.id * 11) % 22;
-    g.strokeStyle = 'rgba(56,240,255,.9)';
+  // Wireframe rooms. Generated geometry, never footage.
+  function room(g, kind, a) {
+    g.strokeStyle = `rgba(56,240,255,${a})`;
     g.lineWidth = 1;
     g.beginPath();
-    if (t.kind === 1) { g.moveTo(0, 6); g.lineTo(20, 14); g.moveTo(56, 6); g.lineTo(36, 14); g.moveTo(0, 36); g.lineTo(20, 26); g.moveTo(56, 36); g.lineTo(36, 26); g.rect(20.5, 14.5, 16, 12); }
-    else g.rect(x - 12.5, 4.5, 25, 34);
-    g.moveTo(x + 4, 12); g.arc(x, 12, 4, 0, Math.PI * 2);
-    g.moveTo(x - 9, 33); g.quadraticCurveTo(x - 8, 19, x, 19); g.quadraticCurveTo(x + 8, 19, x + 9, 33);
+    if (kind === 0) {                             // corridor to a vanishing point
+      for (const [x, y] of [[0, 0], [64, 0], [0, 40], [64, 40]]) { g.moveTo(x, y); g.lineTo(x < 32 ? 24 : 40, y < 20 ? 14 : 27); }
+      g.rect(24.5, 14.5, 15, 12);
+      for (let i = 1; i < 4; i++) { const k = i / 4; g.moveTo(24 * k, 40 - 13 * k); g.lineTo(64 - 24 * k, 40 - 13 * k); }
+    } else if (kind === 1) {                      // lobby: doors and a desk
+      g.moveTo(0, 30.5); g.lineTo(64, 30.5);
+      g.rect(6.5, 10.5, 10, 20); g.rect(47.5, 10.5, 10, 20); g.rect(24.5, 24.5, 16, 6);
+    } else {                                      // car park: pillars and bays
+      g.moveTo(0, 33.5); g.lineTo(64, 28.5);
+      for (let i = 0; i < 4; i++) { const x = 6 + i * 17; g.rect(x + 0.5, 6.5, 3, 25 - i); g.moveTo(x - 4, 36); g.lineTo(x + 6, 30); }
+    }
     g.stroke();
+  }
+  function figure(t) {
+    const g = t.g, x = 12 + ((t.walk * 40) | 0), y = 12;
     g.strokeStyle = 'rgba(201,226,226,.95)';
-    g.strokeRect(x - 6.5, 5.5, 13, 13);
+    g.beginPath();
+    g.moveTo(x + 3.5, y); g.arc(x, y, 3.5, 0, Math.PI * 2);
+    g.moveTo(x - 7, y + 20); g.quadraticCurveTo(x - 6, y + 6, x, y + 6); g.quadraticCurveTo(x + 6, y + 6, x + 7, y + 20);
+    g.stroke();
+    g.strokeStyle = 'rgba(56,240,255,1)';
+    const L = 3, x0 = x - 9.5, y0 = y - 6.5, x1 = x + 9.5, y1 = y + 21.5;
+    g.beginPath();
+    for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]]) { g.moveTo(cx + sx * L, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + sy * L); }
+    g.stroke();
+  }
+  function draw(t, resolving) {
+    if (!t.img) return;
+    noise(t, resolving ? 0.14 : 0.42);
+    room(t.g, t.kind, resolving ? 0.85 : 0.32);
+    if (resolving) { t.walk = (t.walk + 0.02) % 1; figure(t); }
   }
   function label(t, ms) {
     const sec = Math.floor(ms / 1000);
-    t.cap.textContent = `0${t.id}·5F ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    t.cap.textContent = `C${t.id} ${ROOMS[t.kind]} ${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   }
   function step(now, dt) {
     acc += dt; secAcc += dt;
@@ -573,10 +820,14 @@ export const Ambient = (() => {
     acc = 0; frameN++;
     if (now > resolveAt) {
       const t = tiles[Math.random() * tiles.length | 0];
-      if (t) t.res = now + rnd(600, 900);
-      resolveAt = now + rnd(4000, 9000);
+      if (t) { t.res = now + rnd(1400, 2200); t.f.classList.add('res'); }
+      resolveAt = now + rnd(5000, 9000);
     }
-    for (const t of tiles) { if (t.res > now) silhouette(t); else noise(t, 0.55); }
+    for (const t of tiles) {
+      const r = t.res > now;
+      if (!r && t.f.classList.contains('res')) t.f.classList.remove('res');
+      draw(t, r);
+    }
     if (secAcc >= 1000) { secAcc = 0; for (const t of tiles) label(t, now - t0); }
   }
   return {
@@ -594,13 +845,12 @@ export const Ambient = (() => {
 })();
 
 /* --------------------------------------------------------------- Watcher */
-// §21.1: the machine looking back. A reticle that hard-cuts between positions at the screen
-// edges (never the centre third, where text lands), dragging two full-frame hairlines with it.
-// setTimeout, not rAF: it moves a few times a minute. Transform only, no easing, no red.
-// Decorative DOM lives on <body>, outside the markup shell. It names nodes, never the viewer.
+// §21.1: the machine looking back. A reticle that follows the vehicle the city shader is
+// tracking — acquire in three hard steps, lock with two full-frame hairlines, lose it and blink
+// where it was. Scene3D drives it with the exact screen point it drew, at the draw rate.
+// Transform only, no easing, no red. It names vehicles and nodes, never the viewer.
 export const Watcher = (() => {
-  let el = null, ret = null, tag = null, timer = 0, on = false;
-  const WORDS = ['INDEXED', 'LINKED', 'OBSERVED', 'CORRELATED', 'QUEUED', 'MATCHED', 'RESOLVED'];
+  let el = null, ret = null, tag = null, on = false, shown = false, lastLabel = '', lastState = '';
   function build() {
     el = document.createElement('div');
     el.id = 'watch';
@@ -609,32 +859,49 @@ export const Watcher = (() => {
     document.body.append(el);
     ret = el.querySelector('.w-ret'); tag = el.querySelector('span');
   }
-  function jump() {
-    if (!el || document.hidden) return;
-    const left = Math.random() < 0.5;
-    const x = Math.round(innerWidth * (left ? rnd(0.08, 0.27) : rnd(0.73, 0.92)));
-    const y = Math.round(innerHeight * rnd(0.2, 0.8));
-    el.style.setProperty('--wx', `${x}px`);
-    el.style.setProperty('--wy', `${y}px`);
-    el.classList.toggle('w-l', !left);           // label always points inward
-    tag.textContent = `NODE ${hash(`${x}/${y}/${performance.now() | 0}`).toString(16).toUpperCase().slice(0, 4)} · ${WORDS[Math.random() * WORDS.length | 0]}`;
-    try { ret.animate([{ opacity: 1 }, { opacity: 0.6 }], { duration: 260, easing: 'steps(2,end)' }); } catch { /* decorative */ }
-  }
-  function loop() {
-    clearTimeout(timer);
-    if (!on) return;
-    jump();
-    timer = setTimeout(loop, rnd(1700, 4200) * (1.35 - Math.min(DEN, 1) * 0.6));
+  function hide() {
+    if (!el || !shown) return;
+    shown = false; lastState = '';
+    el.removeAttribute('data-state');
+    el.style.willChange = '';
   }
   return {
     sync() {
       const want = DEN > 0.05 && !RM;
-      if (want === on) return;
       on = want;
-      if (on) { if (!el) build(); el.hidden = false; loop(); }
-      else { clearTimeout(timer); if (el) el.hidden = true; }
+      if (want && !el) build();
+      if (el) el.hidden = !want;
+      if (!want) hide();
+    },
+    follow(t) {
+      if (!el || !on || !t) { hide(); return; }
+      if (!shown) { shown = true; el.style.willChange = 'transform'; }
+      const x = Math.round(t.x), y = Math.round(t.y);
+      el.style.setProperty('--wx', `${x}px`);
+      el.style.setProperty('--wy', `${y}px`);
+      el.style.setProperty('--ws', `${t.size}px`);
+      if (t.state !== lastState) { lastState = t.state; el.dataset.state = t.state; }
+      el.classList.toggle('w-l', x > innerWidth * 0.55);          // label always points inward
+      if (t.label !== lastLabel) { lastLabel = t.label; tag.textContent = t.label; }
     },
   };
+})();
+
+/* ------------------------------------------------------------ Button tilt */
+// ALLOW / REFUSE turn a degree or two toward the pointer, and stop dead. No spring, no easing.
+// Custom properties only; the CSS owns the transform (and flattens it under reduced motion).
+(() => {
+  const set = (b, e) => {
+    const r = b.getBoundingClientRect();
+    const nx = clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1), ny = clamp((e.clientY - r.top) / r.height * 2 - 1, -1, 1);
+    b.style.setProperty('--tx', `${(nx * 2.2).toFixed(2)}deg`);
+    b.style.setProperty('--ty', `${(-ny * 3).toFixed(2)}deg`);
+  };
+  const clear = (b) => { b.style.removeProperty('--tx'); b.style.removeProperty('--ty'); };
+  addEventListener('pointermove', (e) => { if (RM) return; const b = e.target.closest?.('#choices .btn'); if (b) set(b, e); }, { passive: true });
+  addEventListener('pointerdown', (e) => { if (RM) return; const b = e.target.closest?.('#choices .btn'); if (b) set(b, e); }, { passive: true });
+  addEventListener('pointerout', (e) => { const b = e.target.closest?.('#choices .btn'); if (b && !b.contains(e.relatedTarget)) clear(b); }, { passive: true });
+  addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') { const b = e.target.closest?.('#choices .btn'); if (b) clear(b); } }, { passive: true });
 })();
 
 /* --------------------------------------------------------------- Density */
@@ -795,11 +1062,13 @@ export function spectrum(row, n = 48) {
   const half = n / 2;
   const vals = new Float32Array(n), shown = new Float32Array(n).fill(-1);
   let src = null, live = false, lvl = 0;
-  const Z = () => (RM ? 0 : 150);
+  const Z = () => (RM ? 0 : 190);
+  // The louder a bar, the nearer it comes and the brighter it is: depth you can read.
   function write(i, v) {
     if (Math.abs(shown[i] - v) < 0.004) return;
     shown[i] = v;
     bars[i].style.transform = `translate3d(0,0,${(v * Z()).toFixed(1)}px) scaleY(${(0.03 + v * 0.97).toFixed(3)})`;
+    bars[i].style.opacity = (0.42 + v * 0.58).toFixed(2);
   }
   function step() {
     if (!live || !src) return;

@@ -335,10 +335,26 @@ function hideFlash() {
   D.flash.hidden = true;
   D.flash.className = '';
 }
-async function cut(kind = 'flash') {
+// Black is either pinned by a scene (a held silence) or a two-frame dropout from a hard cut.
+let blackPinned = false, dropToken = 0;
+function black(on) {
+  blackPinned = !!on;
+  body.classList.toggle('black', blackPinned);
+}
+// Stillness: the whole machine stops moving (CSS animations paused, see index.html) while the
+// text keeps going. Used for the location verdict and the camera freeze.
+function still(on) { body.classList.toggle('still', !!on); }
+async function cut(kind = 'hard') {
   if (RM || F.speed || document.hidden) return;
   if (kind === 'deny') {                                  // clean 90ms wipe, no flash
     D.wipe.classList.remove('go'); void D.wipe.offsetWidth; D.wipe.classList.add('go');
+    return;
+  }
+  if (kind === 'hard') {                                  // a dead frame, not a flash: the screen drops out
+    const my = ++dropToken;
+    body.classList.add('black');
+    await guard(frames(1));
+    setTimeout(() => { if (my === dropToken && !blackPinned) body.classList.remove('black'); }, 70);
     return;
   }
   const now = performance.now();
@@ -692,7 +708,7 @@ D.refuse.addEventListener('click', (e) => { if (e.isTrusted) current?.refuseTap(
 
 /* ----------------------------------------------------------- fingerprint */
 // Everything here is readable by any web page without asking. Read locally, shown, never sent.
-const motion = { peak: 0, y: 0, last: 0, firstTouch: null };
+const motion = { peak: 0, y: 0, last: 0, firstTouch: null, tapAt: null };
 addEventListener('touchstart', (e) => {
   if (!e.isTrusted || !e.touches.length) return;
   const now = performance.now();
@@ -787,6 +803,9 @@ function glInfo() {
     out.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     out.ext = gl.getSupportedExtensions()?.length;
     out.version = gl.getParameter(gl.VERSION);
+    out.glsl = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
+    const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    if (vp && vp.length === 2) out.viewport = `${vp[0]} × ${vp[1]}`;
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   } catch { /* not exposed */ }
   const r = out.rawRenderer;
@@ -829,6 +848,55 @@ function codecCount() {
     return `${CODECS.filter((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }).length} / ${CODECS.length}`;
   } catch { return undefined; }
 }
+// Installed-font probe: measure a fixed string in each candidate font against the generic fallback.
+// A width change means the font is installed. Local measurement only; the list is never sent.
+const FONTS = ['Arial', 'Helvetica Neue', 'Times New Roman', 'Courier New', 'Verdana', 'Georgia', 'Tahoma', 'Trebuchet MS',
+  'Segoe UI', 'Roboto', 'Noto Sans', 'SF Pro Text', 'Menlo', 'Consolas', 'Calibri', 'Cambria', 'Ubuntu', 'DejaVu Sans',
+  'Futura', 'Avenir', 'Gill Sans', 'Palatino', 'Optima', 'Comic Sans MS', 'Impact', 'Lucida Grande', 'Apple Color Emoji', 'Segoe UI Emoji'];
+function fontCount() {
+  try {
+    const x = document.createElement('canvas').getContext('2d');
+    if (!x) return undefined;
+    const probe = 'mmmmmmmmmmlli1WQ@#', base = ['monospace', 'sans-serif', 'serif'], width = {};
+    for (const b of base) { x.font = `72px ${b}`; width[b] = x.measureText(probe).width; }
+    let n = 0;
+    for (const f of FONTS) {
+      for (const b of base) { x.font = `72px "${f}", ${b}`; if (x.measureText(probe).width !== width[b]) { n++; break; } }
+    }
+    return `${n} / ${FONTS.length} INSTALLED`;
+  } catch { return undefined; }
+}
+// Audio-stack hash: render one silent offline buffer (never played, never heard) and hash it.
+// A well-known tracking technique; the samples stay inside this function.
+async function audioHash() {
+  const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!C) return undefined;
+  const ctx = new C(1, 4500, 44100);
+  const osc = ctx.createOscillator();
+  osc.type = 'triangle'; osc.frequency.value = 10000;
+  const comp = ctx.createDynamicsCompressor();
+  for (const [k, v] of [['threshold', -50], ['knee', 40], ['ratio', 12], ['attack', 0], ['release', 0.25]]) { try { comp[k].value = v; } catch { /* ignore */ } }
+  osc.connect(comp); comp.connect(ctx.destination); osc.start(0);
+  const done = new Promise((r) => { ctx.oncomplete = (e) => r(e.renderedBuffer); });
+  const p = ctx.startRendering();
+  const buf = await (p && typeof p.then === 'function' ? p : done);
+  const d = buf.getChannelData(0);
+  let s = 0;
+  for (let i = 4000; i < d.length; i++) s += Math.abs(d[i]);
+  return hexHash(s.toPrecision(12));
+}
+async function keyboardLayout() {
+  const map = await navigator.keyboard?.getLayoutMap?.();
+  if (!map?.get) return undefined;
+  const q = map.get('KeyQ'), w = map.get('KeyW'), y = map.get('KeyY');
+  return q === 'a' ? 'AZERTY' : y === 'z' ? 'QWERTZ' : q === 'q' && w === 'w' ? 'QWERTY' : q ? `${q}${w}${map.get('KeyE') || ''}`.toUpperCase() : undefined;
+}
+function dstObserved() {
+  try {
+    const y = new Date().getFullYear();
+    return new Date(y, 0, 1).getTimezoneOffset() !== new Date(y, 6, 1).getTimezoneOffset() ? 'YES' : 'NO';
+  } catch { return undefined; }
+}
 // Reading a permission STATE is not a request: no prompt, nothing asked. It still tells the page
 // what you are about to say yes to.
 async function permissionStates() {
@@ -847,13 +915,19 @@ const yesNo = (v) => typeof v === 'boolean' ? (v ? 'YES' : 'NO') : undefined;
 
 async function fingerprint() {
   const uad = navigator.userAgentData;
-  const [b, hi, devices, perms, est] = await Promise.all([
+  const [b, hi, devices, perms, est, audio, keys] = await Promise.all([
     readBattery(),
     optionalRead(() => uad?.getHighEntropyValues?.(['model', 'platformVersion', 'architecture', 'bitness', 'uaFullVersion', 'fullVersionList'])),
     optionalRead(() => navigator.mediaDevices?.enumerateDevices?.()),
     permissionStates(),
     optionalRead(() => navigator.storage?.estimate?.()),
+    optionalRead(audioHash),
+    optionalRead(keyboardLayout),
   ]);
+  const fonts = fontCount();
+  const nav = (() => { try { return performance.getEntriesByType('navigation')[0]?.type?.replace('_', ' ').toUpperCase(); } catch { return undefined; } })();
+  const heap = performance.memory?.jsHeapSizeLimit;
+  const tap = motion.firstTouch ?? motion.tapAt;
   const zone = timeZone(), dpr = window.devicePixelRatio;
   const lang = navigator.language, langs = navigator.languages?.join(', ');
   const platform = uad?.platform || navigator.platform;
@@ -909,6 +983,17 @@ async function fingerprint() {
     ['DO NOT TRACK', dnt == null ? undefined : dnt === '1' ? 'ON' : 'OFF'], ['COOKIES', yesNo(navigator.cookieEnabled)],
     ['PDF VIEWER', yesNo(navigator.pdfViewerEnabled)], ['STORAGE QUOTA', Number.isFinite(est?.quota) ? `${(est.quota / 2 ** 30).toFixed(1)} GB` : undefined],
     ['HISTORY', `${history.length} PAGE${history.length === 1 ? '' : 'S'} THIS TAB`],
+    ['OUTER WINDOW', outerWidth && outerHeight ? `${outerWidth} × ${outerHeight}` : undefined],
+    ['ZOOM', Number.isFinite(window.visualViewport?.scale) ? window.visualViewport.scale.toFixed(2) : undefined],
+    ['HOVER', mqPick([['(hover: hover)', 'YES'], ['(hover: none)', 'NO']])],
+    ['FORCED COLOURS', mqPick([['(forced-colors: active)', 'ACTIVE'], ['(forced-colors: none)', 'NONE']])],
+    ['DAYLIGHT SAVING', dstObserved()], ['PLUGINS', navigator.plugins?.length],
+    ['GLSL', limit(gl.glsl, 26)], ['MAX VIEWPORT', gl.viewport],
+    ['JS HEAP LIMIT', Number.isFinite(heap) ? `${Math.round(heap / 2 ** 20)} MB` : undefined],
+    ['EXTENDED DISPLAY', yesNo(screen.isExtended)], ['AUTOMATION', yesNo(navigator.webdriver)],
+    ['KEYBOARD', keys], ['ARRIVED BY', nav],
+    ['FONTS', fonts], ['AUDIO HASH', audio],
+    ['HESITATION', Number.isFinite(tap) ? `${(tap / 1000).toFixed(2)} S BEFORE TAP` : undefined],
     ['CAMERA STATE', perms.cam], ['MIC STATE', perms.mic], ['LOCATION STATE', perms.loc], ['NOTIFY STATE', perms.notif],
   ].filter(([, v]) => display(v) !== '—').map(([k, v]) => [k, String(v)]);
 
@@ -930,7 +1015,7 @@ async function fingerprint() {
     ]],
     ['BEHAVIOUR', [
       ['SCROLL', () => `${Math.round(Math.min(motion.peak, 3200))} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
-      ['HESITATION', () => motion.firstTouch == null ? '—' : `${(motion.firstTouch / 1000).toFixed(2)} S`],
+      ['HESITATION', () => { const t = motion.firstTouch ?? motion.tapAt; return t == null ? '—' : `${(t / 1000).toFixed(2)} S`; }],
       ['CAM / MIC', permRow('cam', 'mic')], ['LOC / NOTIFY', permRow('loc', 'notif')],
     ]],
   ];
@@ -987,7 +1072,7 @@ function pageURL() {
 async function share() {
   const url = pageURL();
   try {
-    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'Two permissions asked. One place known without asking. Nothing leaves your phone.', url }); return; }
+    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'It read my phone before I tapped anything. Nothing leaves your phone.', url }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   try { await navigator.clipboard.writeText(url); toast('LINK COPIED'); return; } catch { /* no clipboard */ }
   toast(url);
@@ -1006,7 +1091,7 @@ const kit = {
   fsSettled: () => fsPromise.then(() => isFS() || STANDALONE),
   share, wakeOff,
   replay: () => replay(),
-  black: (on) => body.classList.toggle('black', !!on),
+  black, still, readTime,
   clearCue: () => Narr.clear(),
   alive: () => S.running,
 };
@@ -1047,7 +1132,8 @@ function hardStop() {
   D.notifs.textContent = '';
   hideFlash();
   FX.setHush(false);
-  body.classList.remove('black');
+  blackPinned = false;
+  body.classList.remove('black', 'still');
 }
 function skipToEnd() {
   if (!S.running || S.scene === 'reveal' || S.scene === 'end') return;
@@ -1185,6 +1271,7 @@ function gate() {
   const onTap = (e) => {
     if (!e.isTrusted || started || S.scene !== 'gate' || !btn.isConnected) return;
     started = true;
+    motion.tapAt ??= performance.now();              // how long they looked before they touched it
     // Ordering matters: everything that needs the user gesture runs before any await.
     // Takeover first, then Audio.init() and the hijack sting back to back. Nothing is awaited.
     const entered = requestFS();

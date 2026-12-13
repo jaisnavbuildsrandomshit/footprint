@@ -23,6 +23,15 @@
   #app { overflow: clip; }
   #glitch { overflow: hidden; }
   #glitch > i { inset-inline: 0; width: 100%; min-height: 2px; max-height: 3px; transform: none !important; }
+  /* Structural hooks owned by the scene engine. Layered, so any unlayered rule in style.css wins.
+     body.still: the machine stops moving while the text keeps talking (location verdict, camera freeze).
+     data-depth="0|1|2" (near / mid / far) is emitted on layered groups for the stylesheet to place in Z. */
+  @layer director {
+    body.still :is(#far, #mid, #stage, #crt, #ambient, #watch) :is(*, *::before, *::after) { animation-play-state: paused !important; }
+    body.still :is(#ambient, #watch, .chatter, .tape) { visibility: hidden; }
+    .statement--verdict .statement__line { --letters: 24; }
+    .cam-frames { display: block; }
+  }
 </style>
 </head>
 <body data-mood="neutral" data-scene="gate" data-hud="off" data-heat="0" data-den="0">

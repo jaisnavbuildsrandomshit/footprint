@@ -3,67 +3,58 @@
 // touch permission APIs directly: k.offer() owns the ALLOW/REFUSE shell and the requests.
 
 export const SCRIPT = {
-  'boot.1': 'Link established.',
-
+  // open.2 is rewritten at runtime with the real number of fields read (never inflated).
   'open.1': 'You have not given me anything yet.',
-  'open.2': 'Look at how much I have.',
-  'open.3': 'Screen. Clock. Battery. How fast you scroll.',
+  'open.2': 'I have read every one of them.',
+  'open.3': 'Your battery. Your clock. How long you waited before you touched the screen.',
   'open.4': 'That was free. That was the polite part.',
   'open.x': 'You already gave these away. Not to me.',
 
-  'tgt.1': 'One hundred million downloads.',
+  'tgt.1': 'One billion downloads. You probably have it.',
   'tgt.2': 'It wants your location. Your camera. Your microphone. Your contacts.',
   'tgt.3': 'It will never tell you why.',
 
   // Location is never requested (spec §20). It is asserted from a preloaded constant.
+  'room.1': 'I did not ask.',
+  'room.2': 'Asking is for things I do not already have.',
+  'room.3': 'I was told where you would be sitting.',
+  'room.4': 'Somebody always tells me where you are.',
   'geo.map.1': 'The streets are invented. The room is not.',
-  'geo.map.2': 'I did not need the map. I had the address.',
-  'geo.mean.1': 'One point, in a room, on a Tuesday.',
   'geo.mean.2': 'Kept for a month, that is not a point on a map. That is a routine.',
   'geo.mean.3': 'Home. Work. The gym. The clinic. Who you visit at eleven at night.',
-  'geo.mean.4': 'That is not surveillance of a person. It is surveillance of a pattern. Patterns are cheaper.',
-  'room.1': 'You are on the fifth floor of Vios Tower, inside SP Jain Global School of Management.',
-  'room.2': 'I did not need a map to know that. I was told where you would be sitting.',
-  'room.3': 'That is the whole trick. Somebody always tells me where you are.',
-  'room.4': 'I did not ask. Asking is for things I do not already have.',
+  'geo.mean.4': 'Nobody watches you. They watch the pattern. Patterns are cheaper.',
 
   'cam.ask': 'Now it wants to see.',
   'cam.ask2': 'Do you want me looking at you.',
-  'cam.allow': 'I am not the one holding this. Someone else is. Right now. From your pocket.',
-  'cam.deny': 'You kept the camera closed.',
-  'cam.human.1': 'Stupid human.',
+  'cam.allow': 'Thank you.',
+  'cam.human.1': 'I can see the wall behind you.',
   'cam.human.2': 'You did it for free.',
+  'cam.hold': 'Hold still.',
+  'cam.deny': 'You kept the camera closed.',
   'cam.mean.1': 'One frame says what you own, who you are with, and what is on your wall.',
   'cam.mean.2': 'Stored with a time, it says what you do every evening.',
 
   'mic.ask': 'Now it wants to hear.',
-  'mic.ask2': 'Everything in this room.',
-  'mic.ask3': 'Not the words you meant to say. The ones you did not.',
-  'mic.allow': 'That is you. Right now. And this is everything it would have.',
-  'mic.deny': 'Nothing was heard. Nothing was kept.',
+  'mic.ask2': 'Not what you say to it. Everything else.',
+  'mic.allow': 'That is you. Right now.',
   'mic.live.1': 'The fridge. The chair. Whoever is behind you.',
-  'mic.live.2': 'Twenty seconds of that is enough to know which room you are in.',
+  'mic.live.2': 'Twenty seconds of that is enough to know what room you are in.',
   'mic.live.3': 'I will not keep it. Watch.',
-  'mic.mean.1': 'None of this is a secret. That is the point.',
+  'mic.deny': 'Nothing was heard. Nothing was kept.',
   'mic.mean.2': 'Accents. Names. An argument. A television. A child.',
   'mic.mean.3': 'It does not need to be understood to be sold.',
 
-  'rec.1': 'Here is what you spent.',
-  'rec.2': 'Contacts. No web page can ask. An installed app. One tap.',
   'whyp.1': 'Alone, none of that is much.',
   'whyp.2': 'Together, it is a schedule. A room. A habit. A person.',
   'whyp.3': 'That is the footprint. Not one bad app. All of them, added up.',
-  'whyp.4': 'It is sold as advertising. It is stored as a file. It outlives the app, the phone, and you changing your mind.',
-  'whyp.5': 'And when that file leaks, it is not a hack. It was already there, waiting.',
   'whyp.6': 'You cannot delete it. You can only stop adding to it.',
 
   'rev.1': 'Nothing left this device. Nothing was recorded.',
-  'rev.2': 'I am not the one watching you. I am the one who noticed.',
+  'rev.2': 'I am not the one watching you. The ones who are never introduce themselves.',
   'rev.3': 'Now go take the rest back.',
   'cta.1': 'One app. Tonight. Settings. Permissions.',
   'cta.2': 'Remove one thing it does not need to work.',
   'cta.3': 'Then do it again tomorrow.',
-  'cred.1': 'Thank you for watching.',
   'cred.2': 'Made by Jaisnav Mohapatra.',
   'cred.3': 'Tanishka Lagoo · Krishna Sharma · Daiwik Aggarwal',
   'cred.4': 'TEAM 6B',
@@ -72,7 +63,7 @@ export const SCRIPT = {
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
 export const NEVER_CORRUPT = new Set([
   'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3', 'room.4',
-  'cred.1', 'cred.2', 'cred.3', 'cred.4',
+  'cam.allow', 'cam.hold', 'cred.2', 'cred.3', 'cred.4',
 ]);
 
 // FICTION. Drawn in-page by notify(). No Notification API, no permission, no real data.
@@ -180,7 +171,7 @@ const shortHash = (k, value) => value ? k.fx.hash(value).toString(16).toUpperCas
 
 // Lines are strings, or [text, holdMs] when one line has to land harder than the rest.
 async function statements(k, s, lines, { mono = false, id, cls = '' } = {}) {
-  const frame = k.h(`div.statement${mono ? '.statement--mono' : ''}${cls ? '.' + cls : ''}`, { 'data-cue': id, 'aria-live': 'polite', style: 'width:auto' });
+  const frame = k.h(`div.statement${mono ? '.statement--mono' : ''}${cls ? '.' + cls : ''}`, { 'data-cue': id, 'data-depth': '0', 'aria-live': 'polite', style: 'width:auto' });
   const stage = s.root.parentNode;
   const remove = () => { frame.remove(); s.root.hidden = false; };
   k.onEnd(remove);
@@ -196,6 +187,45 @@ async function statements(k, s, lines, { mono = false, id, cls = '' } = {}) {
     }
     if (id) await k.holdText(SCRIPT[id]);
   } finally { remove(); }
+}
+// The verdict: a statement frame whose lines ACCUMULATE (they do not replace each other) and then
+// stay on screen, all at one type size, while the narration keeps going underneath.
+function verdictFrame(k, s, cls = '') {
+  const frame = k.h(`div.statement.statement--verdict${cls ? '.' + cls : ''}`, { 'data-depth': '0', 'aria-live': 'polite', style: 'width:auto' });
+  const stage = s.root.parentNode;
+  const remove = () => { frame.remove(); s.root.hidden = false; };
+  k.onEnd(remove);
+  s.root.hidden = true;
+  stage.append(frame);
+  return {
+    frame, remove,
+    add(text, letters = 24) {
+      const line = k.h('p.statement__line', { text, 'data-line': String(frame.children.length), style: `--letters:${letters}` });
+      frame.append(line);
+      return line;
+    },
+    clear() { frame.replaceChildren(); },
+  };
+}
+// Greedy wrap for the address so every verdict line fits one serial width (≤ 24 letters).
+function wrapWords(text, max = 24) {
+  const out = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && (line + ' ' + word).length > max) { out.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  return out;
+}
+// Depth hooks for the stylesheet: 0 near, 1 mid, 2 far. Attributes only; no transforms from JS.
+function depthBars(row) {
+  const bars = [...row.children];
+  const mid = (bars.length - 1) / 2 || 1;
+  bars.forEach((b, i) => {
+    const near = 1 - Math.abs(i - mid) / mid;            // 1 at the centre, 0 at the edges
+    b.dataset.depth = near > 0.66 ? '0' : near > 0.33 ? '1' : '2';
+    b.style.setProperty('--near', near.toFixed(2));
+  });
 }
 async function meaning(k, host, ...ids) {
   const line = k.h('p.meaning__line');
@@ -214,7 +244,7 @@ async function hijack(k) {
   // The sting already fired inside the tap. Nothing audible is scheduled in its ~0.67s gap.
   k.density(0, true);
   k.mood('neutral');
-  await k.cut('flash');
+  await k.cut('flash');                              // the only cyan flash in the film: the takeover
   const { fore } = k.mount('hijack', { parallax: false });
   k.burst(3, 90);
   const box = k.h('div.hj', null, k.glow('h1', 'DISPLAY HIJACKED', 'hj-title chroma'), k.h('p.hj-sub', { text: 'HANDSHAKE ACCEPTED' }));
@@ -226,7 +256,7 @@ async function hijack(k) {
 }
 
 async function open(k) {
-  await k.cut('flash');
+  await k.cut('hard');
   const { near, fore } = k.mount('open');
   // Everything switches on at once, mid-beat. No build-up.
   k.hud('on');
@@ -243,15 +273,16 @@ async function open(k) {
   const entropyB = k.h('span.fp__entropy.mono-num', { text: 'ENTROPY — BITS · ESTIMATE' });
   const uniqueB = k.h('span.fp__unique.mono-num', { text: 'UNIQUENESS 1 IN — · ESTIMATE' });
   const countB = k.h('b.mono-num', { text: '0' });
-  const counter = k.h('p.fp__count', { 'aria-live': 'off' }, countB, ' FIELDS READ · ', k.h('span', { text: '0 PERMISSIONS GRANTED' }));
-  const flow = k.h('div.fp-stream', { 'aria-hidden': 'true' });
+  const counter = k.h('p.fp__count', { 'aria-live': 'off', 'data-depth': '0' }, countB, ' FIELDS READ · ', k.h('span', { text: '0 PERMISSIONS GRANTED' }));
+  const flow = k.h('div.fp-stream', { 'aria-hidden': 'true', 'data-depth': '1' });
   board.hidden = true;
+  board.dataset.depth = '1';
   const panel = k.h('div.fp-panel.fp.fp-rig', { 'aria-label': 'Subject profile, read without asking' },
     counter,
-    k.h('div.fp-head.fp__head', null, k.h('span', { text: 'SUBJECT PROFILE' }),
+    k.h('div.fp-head.fp__head', { 'data-depth': '0' }, k.h('span', { text: 'SUBJECT PROFILE' }),
       k.h('span.fp-perm.fp__val--alarm', { text: 'NO PERMISSION GRANTED' })),
     flow, board,
-    k.h('div.fp-sig.fp__foot', null, k.h('span.fp__label', { text: 'FINGERPRINT' }), sigB, entropyB, uniqueB, cv));
+    k.h('div.fp-sig.fp__foot', { 'data-depth': '2' }, k.h('span.fp__label', { text: 'FINGERPRINT' }), sigB, entropyB, uniqueB, cv));
   near.append(panel);
   fore.append(k.h('p.fp-tag', { text: 'READ WITHOUT ASKING · NOTHING SENT' }));
 
@@ -269,8 +300,8 @@ async function open(k) {
   }, 100);
   k.onEnd(() => clearInterval(liveIv));
 
-  // The whole board is laid out on the first frame (no reflow as it builds), then each row is
-  // revealed ~50ms apart, so all four groups assemble in about a second and hold.
+  // The whole board is laid out hidden on the first frame (no reflow later), then slammed in all at
+  // once on the crush, as if the stream had just been filed into it.
   const reveal = [];
   for (const [title, rows] of groups) {
     const list = k.h('ul');
@@ -288,54 +319,50 @@ async function open(k) {
     }
     board.append(group);
   }
-  const asm = (async () => {
-    // 1. The collection stream: every field that was actually readable, cascading into staggered
-    //    columns (3 on a phone, 2 at 320px), scroll-free, ~4s. The counter counts only these.
-    const cols = Array.from({ length: innerWidth < 360 ? 2 : 3 }, () => k.h('div.fp-stream__col'));
-    flow.append(...cols);
-    const step = Math.max(28, Math.min(80, 3600 / Math.max(1, stream.length)));
-    for (let i = 0; i < stream.length; i++) {
-      const [key, value] = stream[i];
-      cols[i % cols.length].append(k.h('div.fp-stream__row', null, k.h('span.k', { text: key }), k.h('span.v.mono-num', { text: value })));
-      countB.textContent = String(i + 1);
-      if (i % 6 === 0) k.sfx('tick');
-      await k.wait(step);
-    }
-    await k.wait(420);
-    // 2. Condense: the stream collapses into the ordered four-group board. Hard, stepped, no easing.
-    flow.classList.add('fp-stream--condense');
-    k.burst(1, 60);
-    await k.wait(k.rm() ? 0 : 150);
-    flow.remove();
-    board.hidden = false;
-    for (const el of reveal) {
-      el.classList.remove('pre');
-      el.classList.add('in');
-      if (el.tagName === 'SECTION') { k.sfx('pop'); continue; }
-      await k.wait(30);
-    }
-    try { k.fx.drawPrint(cv, seed, 28, rgb); } catch { /* decorative */ }
-    panel.classList.add('fp--built');
-  })();
-  asm.catch(() => {});
+  // 1. The collection stream: a file being dumped. Every field that was actually readable cascades
+  //    into staggered columns (3 on a phone, 2 at 320px), accelerating, the counter climbing with it.
+  //    No narration over it: the dump is the argument. The counter counts only rows that exist.
+  const cols = Array.from({ length: innerWidth < 360 ? 2 : 3 }, (_, i) => k.h('div.fp-stream__col', { 'data-depth': String([1, 0, 2][i]) }));
+  flow.append(...cols);
+  const n = stream.length;
+  for (let i = 0; i < n; i++) {
+    const [key, value] = stream[i];
+    cols[i % cols.length].append(k.h('div.fp-stream__row', null, k.h('span.k', { text: key }), k.h('span.v.mono-num', { text: value })));
+    countB.textContent = String(i + 1);
+    if (i % 3 === 0) k.sfx('tick');
+    await k.wait(Math.round(82 - 68 * Math.pow(i / Math.max(1, n - 1), 0.6)));   // 82ms → 14ms
+  }
+  // 2. The count sits there, final, for a breath. Then the crush: one dead frame and it is filed.
+  await k.wait(700);
+  flow.classList.add('fp-stream--condense');
+  k.sfx('noise', 0.12, 0.35);
+  await k.wait(k.rm() ? 0 : 130);
+  await k.cut('hard');
+  flow.remove();
+  board.hidden = false;
+  for (const el of reveal) { el.classList.remove('pre'); el.classList.add('in'); }
+  k.sfx('pop');
+  k.burst(2, 70);
+  try { k.fx.drawPrint(cv, seed, 28, rgb); } catch { /* decorative */ }
+  panel.classList.add('fp--built');
+  await k.wait(500);
 
-  await k.cue('boot.1');
-  await k.cue('open.1');
-  await k.cue('open.2');
+  await k.cue('open.2', { text: `${n} things about you. I have read every one of them.`, instant: true });
   await k.cue('open.3');
-  await asm;
 
-  // Hard cut to one line.
-  await k.cut('flash');
+  // Hard cut to one line, and nothing else, for long enough to be uncomfortable.
+  await k.cut('hard');
   const L = k.mount('void');
   L.fore.append(k.h('div.void', null, k.glow('h2', 'YOU HAVE NOT GIVEN ME ANYTHING YET.', 'void-line chroma')));
-  await k.wait(900);
+  k.sfx('drone', false);
+  await k.wait(2200);
   // FICTION: three fake OS notifications slide down from the top edge.
   for (let i = 0; i < FAKE_NOTIFS.length; i++) {
     k.notify(FAKE_NOTIFS[i]);
-    if (i < FAKE_NOTIFS.length - 1) await k.wait(800);
+    if (i < FAKE_NOTIFS.length - 1) await k.wait(700);
   }
-  await k.wait(500);
+  await k.wait(900);
+  k.sfx('drone', true, 0.6);
   await k.cue('open.4');
   const pg = previous;
   if (pg && pg.length) {
@@ -345,7 +372,7 @@ async function open(k) {
 }
 
 async function target(k) {
-  await k.cut('flash');
+  await k.cut('hard');
   const { near, fore } = k.mount('target');
   k.mood('neutral');
   k.density(1);
@@ -480,40 +507,57 @@ function positionMap(k) {
 // a distance here would be a fabricated number.
 function venueBlock(k) {
   const { venue } = k;
-  return k.h('div.venue', { role: 'status' },
-    k.h('p.venue__head', { text: 'VENUE LOCK' }),
-    k.h('h2.venue__name', { text: venue.name }),
-    k.h('p.venue__sub', { text: venue.campus }),
-    k.h('p.venue__row.mono-num', null, k.h('span', { text: 'FLOOR' }), k.h('span', { text: `${venue.floor} · ${venue.city.toUpperCase()}` })),
-    k.h('p.venue__row.venue__row--source', null, k.h('span', { text: 'SOURCE PRELOADED · NOT DERIVED' })));
+  return k.h('div.venue', { role: 'status', 'data-depth': '0' },
+    k.h('p.venue__head', { text: 'VENUE LOCK', 'data-depth': '1' }),
+    k.h('h2.venue__name', { text: venue.name, 'data-depth': '0' }),
+    k.h('p.venue__sub', { text: venue.campus, 'data-depth': '1' }),
+    k.h('p.venue__row.mono-num', { 'data-depth': '2' }, k.h('span', { text: 'FLOOR' }), k.h('span', { text: `${venue.floor} · ${venue.city.toUpperCase()}` })),
+    k.h('p.venue__row.venue__row--source', { 'data-depth': '2' }, k.h('span', { text: 'SOURCE PRELOADED · NOT DERIVED' })));
 }
 
 // LOCATION — not an ask. An assertion (spec §20). No location API is ever called, anywhere.
 async function geo(k) {
-  await k.cut('flash');
+  await k.cut('hard');
   const s = shell(k, { n: '—', label: 'LOCATION · NOT ASKED', kind: 'geo', q: '' });
   s.qEl.hidden = true;
-  k.mood('alarm');
-  k.density(1, true);
-  k.burst(3, 120);
-  k.sfx('sting', 'alarm');
-  k.locate();                                        // FOOTPRINT rises. Nobody was asked.
-  const room = ['YOU ARE ON THE 5TH FLOOR', 'OF VIOS TOWER', `INSIDE ${k.venue.campus}`];
-  await statements(k, s, [['I KNOW WHERE YOU ARE', 1700], ...room.map((t) => [t, 1050])], { cls: 'statement--assert' });
-
-  // The emptied screen. Only type.
-  s.near.hidden = true;
-  s.fore.querySelector('.ask-head').hidden = true;
+  // Dead screen, dead air. Nothing for long enough that the audience checks the phone is still on.
+  k.black(true);
+  k.sfx('stopAll');
   k.hud('off');
   k.density(0, true);
   k.collapse(1, true);
   k.rain(false);
-  k.sfx('stopAll');
-  for (const id of ['room.1', 'room.2', 'room.4', 'room.3']) await k.cue(id, { pos: 'center', instant: true, duck: false });
+  k.mood('alarm');
+  k.locate();                                        // FOOTPRINT rises. Nobody was asked.
+  await k.wait(1600);
+
+  const v = verdictFrame(k, s, 'statement--assert');
+  v.add('I KNOW WHERE YOU ARE', 20);
+  k.black(false);
+  k.sfx('sting', 'alarm');
+  await k.wait(2400);
+  // Hard cut to the address. It is stamped line by line and it stays: a verdict, not a slideshow.
+  k.black(true);
+  v.clear();
+  await k.wait(380);
+  k.black(false);
+  const address = ['YOU ARE ON THE 5TH FLOOR', 'OF VIOS TOWER', ...wrapWords(`INSIDE ${k.venue.campus}`)];
+  for (const line of address) {
+    v.add(line);
+    k.sfx('pop');
+    await k.wait(720);
+  }
+  v.frame.classList.add('statement--locked');
+  // Everything stops moving. The address holds. The machine keeps talking under it, quietly.
+  k.still(true);
+  await k.wait(1900);
+  for (const id of ['room.1', 'room.2', 'room.3', 'room.4']) await k.cue(id, { instant: true, duck: false });
+  await k.wait(700);
+  v.remove();
+  k.still(false);
 
   // The picture, which the page made up, around the place it was told.
-  s.near.hidden = false;
-  s.fore.querySelector('.ask-head').hidden = false;
+  await k.cut('hard');
   k.hud('on');
   k.mood('neutral');
   k.collapse(0);
@@ -521,23 +565,26 @@ async function geo(k) {
   k.density(0.6);
   k.sfx('drone', true, 0.6);
   const { map, draw, stop } = positionMap(k);
+  map.dataset.depth = '1';
   s.root.classList.add('has-map');
   s.vis.append(map);
   draw();
   await k.cue('geo.map.1');
-  await k.cue('geo.map.2');
   stop();
   map.remove();
   s.root.classList.remove('has-map');
   const block = venueBlock(k);
   s.vis.append(block);
   k.sfx('pop');
-  await k.wait(2200);
+  await k.wait(1900);
   block.remove();
 
   k.density(0.12, true);
-  await statements(k, s, ['ONE POINT.', 'ONE ROOM.', 'ONE TUESDAY.']);
-  const timeline = k.h('div.timeline');
+  // The real weekday on this phone, not a placeholder.
+  let day = 'TUESDAY';
+  try { day = new Date().toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase(); } catch { /* keep default */ }
+  await statements(k, s, ['ONE POINT.', 'ONE ROOM.', [`ONE ${day}.`, 1100]]);
+  const timeline = k.h('div.timeline', { 'data-depth': '1' });
   s.fore.append(timeline);
   const sequence = k.quiet((async () => {
     for (const [when, what] of [['1 HOUR', 'a position'], ['1 DAY', 'a route'], ['1 MONTH', 'a routine']]) {
@@ -545,7 +592,7 @@ async function geo(k) {
       await k.wait(160);
     }
   })());
-  await meaning(k, s.fore, 'geo.mean.1', 'geo.mean.2');
+  await meaning(k, s.fore, 'geo.mean.2');
   await sequence;
   timeline.remove();
   await statements(k, s, ['Home.', 'Work.', 'The gym.', 'The clinic.', 'Who you visit at eleven at night.'], { mono: true, id: 'geo.mean.3' });
@@ -566,7 +613,7 @@ function trackInfo(track) {
 }
 
 async function cam(k) {
-  await k.cut('flash');
+  await k.cut('hard');
   const s = shell(k, { n: '01', label: 'CAMERA', kind: 'cam', q: 'Let it see your face?' });
   k.mood('neutral');
   k.density(1);
@@ -574,10 +621,11 @@ async function cam(k) {
   video.muted = true;
   const sim = k.h('canvas.sim', { 'aria-hidden': 'true' });
   const ts = k.h('span.mono-num', { text: '' });
-  const plane = k.h('div.cam-plane', null, video, sim, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
-  const front = k.h('div.cam-front', null, k.h('span.rec', { text: '● REC' }),
+  const plane = k.h('div.cam-plane', { 'data-depth': '2' }, video, sim, k.h('i.cam-scan'), k.h('div.cam-nosig', null, k.h('span', { text: 'CAM 0 // NO SIGNAL' })), k.h('i.cam-black'));
+  // LIVE, not REC: nothing is being recorded, so the tag does not say it is.
+  const front = k.h('div.cam-front', { 'data-depth': '0' }, k.h('span.rec', { text: '● LIVE' }),
     k.h('span.ts', null, k.h('span.cam-venue', { text: k.venue.name }), k.h('br'), ts));
-  const rig = k.h('div.cam-rig', null, k.h('i.cam-bloom'), plane, front);
+  const rig = k.h('div.cam-rig', null, k.h('i.cam-bloom', { 'data-depth': '2' }), plane, front);
   s.vis.append(k.h('div.cam', null, k.h('i.cam-floor'), rig));
 
   const d = k.offer({ kind: 'cam', ring: s.ring, onWaiting: () => s.root.classList.add('waiting') });
@@ -596,9 +644,14 @@ async function cam(k) {
       return w && h ? `${w}×${h}` : null;
     };
     const res = proofRow(k, 'RES', resolution());
+    panel.dataset.depth = '1';
     panel.append(res, proofRow(k, 'FPS', formatted(value('frameRate'), 1, '')),
       proofRow(k, 'FACING', value('facingMode')), proofRow(k, 'LABEL', shortHash(k, track?.label)));
     s.vis.append(panel);
+    // Frames actually presented on screen, counted by the browser. Shown only when it can be measured.
+    let seen = 0, counting = typeof video.requestVideoFrameCallback === 'function' && !!r.stream;
+    const countFrame = (_, meta) => { if (!counting) return; seen = meta?.presentedFrames ?? seen + 1; video.requestVideoFrameCallback(countFrame); };
+    if (counting) video.requestVideoFrameCallback(countFrame);
     let released = false;
     k.live.stops.add(() => {
       released = true;
@@ -617,30 +670,41 @@ async function cam(k) {
       k.live.stops.add(() => feed.stop());
     }
     const t0 = performance.now();
+    let frozen = false;
+    const p2 = (n) => String(n).padStart(2, '0');
     const tsIv = setInterval(() => {
+      if (frozen) return;                        // the timecode stops with the picture
       const d8 = new Date();
-      const p = (n) => String(n).padStart(2, '0');
-      ts.textContent = `${p(d8.getHours())}:${p(d8.getMinutes())}:${p(d8.getSeconds())} · T+${((performance.now() - t0) / 1000).toFixed(1)}S${r.simulated ? ' · SIMULATED' : ''}`;
+      ts.textContent = `${p2(d8.getHours())}:${p2(d8.getMinutes())}:${p2(d8.getSeconds())} · T+${((performance.now() - t0) / 1000).toFixed(1)}S${counting ? ` · F${String(seen).padStart(4, '0')}` : ''}${r.simulated ? ' · SIMULATED' : ''}`;
     }, 100);
-    k.live.stops.add(() => clearInterval(tsIv));
-    await k.cue('cam.allow');
-    if (!released) await k.cue('cam.human.1');
+    k.live.stops.add(() => { clearInterval(tsIv); counting = false; });
+    // Polite. That is the horror of it.
+    await k.cue('cam.allow', { instant: true });
+    if (!released) await k.cue('cam.human.1', { instant: true });
     if (!released) await k.cue('cam.human.2');
+    // The freeze: the picture stops, the timecode stops, the world stops, the score stops.
+    // The camera is still open. The machine is still talking.
     k.sfx('stopAll');
-    if (!released) await k.wait(1500);
-    // freeze, then let go
     try { video.pause(); } catch { /* ignore */ }
+    frozen = true;
     plane.classList.add('frozen');
-    if (!released) { k.sfx('noise', 0.2, 0.2); await k.wait(300); }
+    k.still(true);
+    if (!released) ts.textContent += ' · HELD';
+    if (!released) await k.cue('cam.hold', { instant: true, duck: false });
+    if (!released) await k.wait(1600);
+    const framesSeen = seen;
     k.release();                                 // every track stopped, here, now
     plane.classList.add('black');
     s.root.classList.add('released');
-    const releasedCard = k.h('div.released', { role: 'status' },
+    await k.wait(1400);                          // black, silent, before anything admits what happened
+    k.still(false);
+    const releasedCard = k.h('div.released', { role: 'status', 'data-depth': '0' },
       k.glow('b', 'STREAM RELEASED — 0 SECONDS HELD', 'rl-title'),
-      k.h('span', { text: r.simulated ? 'Simulated feed closed.' : 'It was real. It was let go.' }));
+      k.h('span', { text: r.simulated ? 'Simulated feed closed.' : 'It was real. It was let go.' }),
+      framesSeen ? k.h('span.cam-frames.mono-num', { text: `${framesSeen} FRAMES SEEN · 0 KEPT` }) : null);
     s.fore.append(releasedCard);
     k.sfx('pop');
-    await k.wait(1200);
+    await k.wait(2600);
     releasedCard.hidden = true;
     await meaning(k, s.fore, 'cam.mean.1', 'cam.mean.2');
   } else {
@@ -652,6 +716,7 @@ async function cam(k) {
 
 function microphoneProof(k, s, r, sp, label, disc) {
   const panel = proofPanel(k, 'mic', r.simulated ? 'SIGNAL · SAFE MODE' : 'LIVE SIGNAL');
+  panel.dataset.depth = '1';
   const track = r.stream?.getAudioTracks()[0];
   const value = trackInfo(track);
   panel.append(proofRow(k, 'SAMPLE RATE', formatted(value('sampleRate'), 0, ' Hz')),
@@ -767,11 +832,12 @@ function microphoneProof(k, s, r, sp, label, disc) {
   track?.addEventListener('ended', () => { if (!stopped) k.release({ keepMicSilent: true }); }, { once: true });
   sample();
   interval = setInterval(sample, 100);
-  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 4000 - (performance.now() - startedAt)));
+  // The scene zeroes the counter on "Watch." This is only the backstop: never longer than 16s.
+  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 16000 - (performance.now() - startedAt)));
 }
 
 async function mic(k) {
-  await k.cut('flash');
+  await k.cut('hard');
   const s = shell(k, { n: '02', label: 'MICROPHONE', kind: 'mic', q: 'Let it hear this room?' });
   k.silenceForMic();
   k.mood('neutral');
@@ -783,30 +849,34 @@ async function mic(k) {
   disc.hidden = true;
   s.vis.append(k.h('div.mic', null, k.h('i.spec-bloom'), k.h('i.spec-floor'), k.h('div.spec-wrap', null, row, flags), k.h('i.spec-line')), label, disc);
   const sp = k.fx.spectrum(row, 48);
+  try { depthBars(row); } catch { /* decorative hook */ }
 
   const d = k.offer({ kind: 'mic', ring: s.ring, hold: true, onWaiting: () => s.root.classList.add('waiting') });
   await k.cue('mic.ask');
   if (!d.decided) await k.cue('mic.ask2');
-  if (!d.decided) await k.cue('mic.ask3');
   d.countdown();
   const r = await k.guard(d.result);
   if (r.choice === 'allow') {
     allowBeat(k, s, 'mic', 'LISTENING', 'FOOTPRINT +32%', { sting: false });
     s.root.classList.add('live');
     microphoneProof(k, s, r, sp, label, disc);
+    // CAPTURED keeps counting, for real, through every one of these lines.
     await k.cue('mic.allow', { instant: true });
     await k.cue('mic.live.1', { instant: true });
     await k.cue('mic.live.2', { instant: true });
-    await k.cue('mic.live.3', { instant: true });
-    k.release({ keepMicSilent: true });
+    await k.cue('mic.live.3', { instant: true, keep: true });
+    await k.wait(900);
+    k.release({ keepMicSilent: true });          // zero. DISCARDED. Every track stopped.
+    k.clearCue();
+    await k.wait(1900);
     s.root.classList.add('released');
-    const released = k.h('div.released', { role: 'status' },
+    const released = k.h('div.released', { role: 'status', 'data-depth': '0' },
       k.glow('b', 'MICROPHONE RELEASED', 'rl-title'),
       k.h('span', { text: 'Every track stopped. Nothing heard was stored.' }));
     s.fore.append(released);
-    await k.wait(800);
+    await k.wait(1800);
     released.hidden = true;
-    await meaning(k, s.fore, 'mic.mean.1', 'mic.mean.2', 'mic.mean.3');
+    await meaning(k, s.fore, 'mic.mean.2', 'mic.mean.3');
   } else {
     k.release();
     k.sfx('stopAll');
@@ -826,14 +896,19 @@ async function receipt(k) {
   k.rain(false);
   k.hud('min');
   const why = k.h('div.why');
-  // One of the three needed nothing from you. The chain says so.
+  // One of the three needed nothing from you. The chain says so. Geometry carries the meaning:
+  // what was taken or given arrives nearer (depth 1) than what you kept (depth 2), and PROFILE
+  // lands in front of all of them (depth 0). On merge the sources fall back (.why__chain.merged).
+  const state = { loc: 'taken', cam: k.S.grant.cam ? 'given' : 'kept', mic: k.S.grant.mic ? 'given' : 'kept' };
+  const depth = (st) => (st === 'kept' ? '2' : '1');
   const nodes = [
-    k.h('div.why__node.why__node--unasked', { hidden: true }, 'LOCATION', k.h('small', { text: 'NO PERMISSION ASKED' })),
-    k.h('div.why__node', { text: 'CAMERA', hidden: true }),
-    k.h('div.why__node', { text: 'MICROPHONE', hidden: true }),
+    k.h('div.why__node.why__node--unasked', { hidden: true, 'data-depth': depth(state.loc), 'data-state': state.loc }, 'LOCATION', k.h('small', { text: 'NO PERMISSION ASKED' })),
+    k.h('div.why__node', { text: 'CAMERA', hidden: true, 'data-depth': depth(state.cam), 'data-state': state.cam }),
+    k.h('div.why__node', { text: 'MICROPHONE', hidden: true, 'data-depth': depth(state.mic), 'data-state': state.mic }),
   ];
-  const arrow = k.h('i.why__arrow', { 'aria-hidden': 'true', hidden: true });
-  const result = k.h('div.why__node.why__node--profile', { text: 'PROFILE', hidden: true });
+  // The arrow must stay the only <i> in the chain: the stylesheet spans it with :only-of-type.
+  const arrow = k.h('i.why__arrow', { 'aria-hidden': 'true', hidden: true, 'data-depth': '1' });
+  const result = k.h('div.why__node.why__node--profile', { text: 'PROFILE', hidden: true, 'data-depth': '0' });
   const chain = k.h('div.why__chain', null, ...nodes, arrow, result);
   why.append(chain);
   fore.append(why);
@@ -851,10 +926,11 @@ async function receipt(k) {
   result.hidden = false;
   result.classList.add('in');
   chain.classList.add('merged');
+  k.sfx('pop');
   await k.cue('whyp.2', { instant: true });
 
   const flags = [['HOME', 0.91], ['ROUTINE', 0.84], ['HOUSEHOLD', 0.52], ['INCOME', 0.37]];
-  const profile = k.h('div.profile', null, k.h('p.profile__head', { text: 'INFERENCE MODEL · ILLUSTRATIVE' }));
+  const profile = k.h('div.profile', { 'data-depth': '1' }, k.h('p.profile__head', { text: 'INFERENCE MODEL · ILLUSTRATIVE' }));
   why.append(profile);
   for (const [name, confidence] of flags) {
     profile.append(k.h('div.profile__tag', null, k.h('span', { text: name }),
@@ -863,8 +939,9 @@ async function receipt(k) {
       k.h('span.profile__conf.mono-num', { text: confidence.toFixed(2) })));
     await k.wait(290);
   }
-  await k.wait(2100);
-  why.replaceChildren(k.h('div.defn', null,
+  await k.wait(1800);
+  await k.cut('hard');
+  why.replaceChildren(k.h('div.defn', { 'data-depth': '0' },
     k.h('h2.defn__term', { text: 'DIGITAL FOOTPRINT' }),
     k.h('p.defn__body', { text: 'the sum of what every app has ever asked you for' })));
   await k.cue('whyp.3', { instant: true });
@@ -886,32 +963,38 @@ async function receipt(k) {
   const tally = k.h('div.rc.why__tally', null,
     k.h('p.rc-head.rc-fact', null, k.h('span.tag', { text: 'THIS SESSION' })),
     k.h('div.rc-meter', null, k.h('div.rc-n', null, num), k.h('div.rc-bar', null, bar), k.h('span.rc-cap', { text: 'GRANTED' })), grid);
-  const risk = k.h('ol.risk');
+  tally.dataset.depth = '2';
+  const risk = k.h('ol.risk', { 'data-depth': '1' });
+  await k.cut('hard');
   why.replaceChildren(tally, risk);
+  // The report. No narration over it: three findings, stamped one at a time, each nearer than the
+  // last, each held long enough to read. Silence between them is part of the report.
   const costs = [
-    ['01', 'SOLD', 'It is collected as advertising and ends up in a file owned by someone you have never heard of.'],
+    ['01', 'SOLD', 'Packaged as advertising. Bought by companies you have never heard of.'],
     ['02', 'KEPT', 'It outlives the app, the phone, and you changing your mind.'],
-    ['03', 'LEAKED', 'When that file goes, it is not a hack. It was already there, waiting.'],
+    ['03', 'LEAKED', 'When it leaks, it is not a hack. It was already there, waiting.'],
   ];
-  const showCost = ([n, title, text]) => {
-    risk.append(k.h('li.risk__item.in', null, k.h('span.risk__num', { text: n }),
+  for (let i = 0; i < costs.length; i++) {
+    const [n, title, text] = costs[i];
+    risk.append(k.h('li.risk__item.in', { 'data-depth': String(2 - i) }, k.h('span.risk__num', { text: n }),
       k.h('h2.risk__title', { text: title }), k.h('p.risk__text', { text })));
-  };
-  showCost(costs[0]);
-  const costCue = k.quiet(k.cue('whyp.4', { instant: true }));
-  await k.wait(2200);
-  showCost(costs[1]);
-  await costCue;
-  showCost(costs[2]);
-  await k.cue('whyp.5', { instant: true });
+    k.sfx('pop');
+    k.burst(1, 60);
+    await k.wait(Math.round(k.readTime(`${title} ${text}`) * 0.78));
+  }
+  await k.wait(600);
 
+  // The emptiest screen since the boot, and the sentence the whole piece exists to land.
+  await k.cut('hard');
   why.replaceChildren();
   why.hidden = true;
   k.hud('off');
   k.density(0, true);
   k.collapse(1, true);
   k.sfx('stopAll');
+  await k.wait(900);
   await k.cue('whyp.6', { pos: 'center', instant: true, duck: false });
+  await k.wait(800);
 }
 
 async function reveal(k) {
@@ -953,16 +1036,15 @@ async function reveal(k) {
   const deb = k.h('div.fin-debris', { 'aria-hidden': 'true' });
   f.near.append(k.h('div.fin-orbit', null, rings(k, 3), deb));
   k.fx.debris(deb, k.rm() ? 6 : 26, { radius: Math.min(innerWidth * 0.45, 300), spread: 260 });
-  f.fore.append(k.h('div.fin', null, k.glow('h1', 'MOTH // 0x4A1F', 'sig chroma'), k.h('p.fin-sub', { text: 'I AM THE ONE WHO NOTICED.' })));
-  await k.wait(2600);
+  f.fore.append(k.h('div.fin', { 'data-depth': '0' }, k.glow('h1', 'MOTH // 0x4A1F', 'sig chroma'), k.h('p.fin-sub', { text: 'THIS PAGE IS CLOSED. YOUR APPS ARE NOT.' })));
+  await k.wait(2400);
   k.sfx('stopAll');                                   // the hard cut to silence, on the last frame
   k.black(true);
   k.density(0, true);
   k.collapse(1, true);
   k.rain(false);
   k.hud('min');
-  await k.wait(900);
-  k.black(false);
+  await k.wait(1300);
   k.wakeOff();
   await endCard(k);
 }
@@ -1000,8 +1082,9 @@ async function endCard(k) {
     k.h('p.end-sig', { text: 'MOTH // 0x4A1F' }),
     k.h('p.rv-kicker', { text: 'NOW GO TAKE THE REST BACK.' }),
     fixCard(k)];
-  const cta = k.h('section.cta', { 'aria-live': 'polite' });
+  const cta = k.h('section.cta', { 'aria-live': 'polite', 'data-depth': '0' });
   fore.append(cta);
+  k.black(false);                                     // out of the black, straight into the instruction
   const lines = [];
   for (const id of ['cta.1', 'cta.2', 'cta.3']) {
     const line = k.h('p.cta__line', { text: SCRIPT[id], 'data-cue': id });
@@ -1010,22 +1093,20 @@ async function endCard(k) {
     await k.holdText(SCRIPT[id]);
   }
   cta.replaceChildren(...lines);
-  // The final frame: a quiet end card, alone, clean (never corrupted: it is not a cue).
-  const creditLines = ['cred.1', 'cred.2', 'cred.3', 'cred.4'];
+  // The final frame: the credit, alone, clean (never corrupted: it is not a cue). It is built once,
+  // complete, with its two buttons, and nothing changes after it appears. Everything else is a scroll up.
   const credit = k.h('div.credit', { 'aria-live': 'polite' },
-    k.h('p.credit__line.credit__line--thanks', { 'data-cue': 'cred.1', text: SCRIPT['cred.1'] }),
     k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }),
     k.h('p.credit__line.credit__line--team', { 'data-cue': 'cred.3', text: SCRIPT['cred.3'] }),
     k.h('p.credit__line.credit__line--unit', { 'data-cue': 'cred.4', text: SCRIPT['cred.4'] }));
-  cta.remove();
-  fore.append(credit);
-  await k.holdText(creditLines.map((id) => SCRIPT[id]).join(' '));
   const buttons = k.h('div.end-btns', null,
-    k.h('button.pbtn', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
+    k.h('button.pbtn.ghost', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
     k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }));
+  cta.remove();
   const page = k.h('div.end-scroll', null, ...kids, cta, credit, buttons);
+  await k.cut('hard');
   fore.append(page);
-  // Land on the credit with the buttons under it; everything else is a scroll up.
+  // Land on the credit with the buttons under it.
   page.scrollTop = Math.max(0, credit.offsetTop - Math.max(0, page.clientHeight - credit.offsetHeight - buttons.offsetHeight - 24));
 }
 
