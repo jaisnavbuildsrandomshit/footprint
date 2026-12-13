@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#04070a">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<!-- Nothing leaves this device. connect-src 'none' means the page cannot make a network request even by accident. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="THE FOOTPRINT">
+<title>THE FOOTPRINT</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="css/style.css">
+<style>
+  /* Bound the viewport effect even when the glitch driver sets inline geometry. */
+  #glitch { overflow: hidden; }
+  #glitch > i { inset-inline: 0; width: 100%; min-height: 2px; max-height: 3px; transform: none !important; }
+  #stage .panel--loc .panel__val--alarm::before { content: none; }
+</style>
+</head>
+<body data-mood="neutral" data-scene="gate" data-hud="off" data-heat="0" data-den="0">
+<div id="app">
+
+  <!-- far (0.04): the one WebGL layer, with a static CSS fallback -->
+  <div id="far" aria-hidden="true">
+    <canvas id="fx-scene"></canvas>
+    <div id="far-fallback"><i class="ff-floor"></i></div>
+  </div>
+
+  <!-- mid (0.18): rain, faint HUD grid, corner brackets, machine chatter -->
+  <div id="mid" aria-hidden="true">
+    <canvas id="fx-rain"></canvas>
+    <div class="hud-grid"></div>
+    <div class="tape"><span>0x4A1F 7F3A 19C2 SCAN 00FF A11C 3E9D WEIGH 0C17 88B2 TRACE 5D0E F00D INDEX 2B6A 91C4 0x4A1F 7F3A 19C2 SCAN 00FF A11C 3E9D WEIGH 0C17 88B2 TRACE 5D0E F00D INDEX 2B6A 91C4</span></div>
+    <div class="chatter l" id="chat-l"></div>
+    <div class="chatter r" id="chat-r"></div>
+    <i class="bk tl"></i><i class="bk tr"></i><i class="bk bl"></i><i class="bk brr"></i>
+  </div>
+
+  <!-- near (0.45) + fore (1.0) live inside each scene -->
+  <main id="stage">
+    <noscript><p class="noscript">THE FOOTPRINT needs JavaScript. Nothing is sent anywhere either way.</p></noscript>
+  </main>
+
+  <div id="glitch" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+
+  <!-- overlay (1.6, counter-move): scanlines, roll, grain, vignette -->
+  <div id="crt" aria-hidden="true"><i class="scan"></i><i class="roll"></i><i class="grain"></i><i class="vig"></i></div>
+
+  <header id="hud">
+    <div id="sbar" aria-hidden="true">
+      <span class="sb-l">MOTH</span>
+      <span class="sb-c" id="sb-clock">--:--:--</span>
+      <span class="sb-r"><i class="sig"><b></b><b></b><b></b><b></b></i><span class="bat">▮▮▮▯</span><span id="sb-bat">--%</span></span>
+    </div>
+    <div class="hud-row">
+      <div class="hud-id">
+        <b class="chroma">MOTH // 0x4A1F</b>
+        <span class="chips"><span id="chip-foot">FOOTPRINT 12%</span><span id="chip-trust">DECLINED 0/3</span></span>
+      </div>
+      <div class="hud-ctl">
+        <button id="btn-mute" type="button" aria-pressed="false" aria-label="Mute sound">SND</button>
+        <button id="btn-skip" type="button" aria-label="Skip to the end">SKIP</button>
+        <button id="btn-fs" type="button" aria-label="Exit full screen" hidden>⤢</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="notifs"></div>
+
+  <!-- On-screen narration -->
+  <div id="narr">
+    <div id="cue" aria-live="polite"><p id="cue-box"></p></div>
+  </div>
+
+  <div id="choices" hidden>
+    <p class="ch-meta" id="ch-meta">REAL REQUEST — YOUR BROWSER ASKS NEXT. NOTHING IS STORED.</p>
+    <div class="ch-row">
+      <button class="btn btn-allow" id="btn-allow" type="button">ALLOW</button>
+      <button class="btn btn-refuse" id="btn-refuse" type="button">REFUSE</button>
+    </div>
+  </div>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="wipe" aria-hidden="true"></div>
+  <div id="flash" aria-hidden="true" hidden style="opacity:0"></div>
+  <div id="perf" hidden></div>
+</div>
+<script type="module" src="js/engine.js"></script>
+</body>
+</html>

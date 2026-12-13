@@ -1,0 +1,1046 @@
+// engine.js — scene machine, permission flow, branching, HUD, takeover, toasts.
+// Ground rules this file enforces:
+//  * Nothing leaves the device. No network APIs, no storage. State is in memory only.
+//  * Permission APIs (geolocation / getUserMedia) are called in exactly one place, Perm.start(),
+//    and Perm.start() is called only from the ALLOW button's click handler.
+//  * Every capture is released by release(), which runs at the end of every scene, on skip,
+//    replay, visibilitychange(hidden), pagehide, fullscreen exit is harmless, and on any error.
+
+import * as FX from './fx.js';
+import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
+import { Audio } from './audio.js';
+
+/* ------------------------------------------------------------------ env */
+const Q = new URLSearchParams(location.search);
+const flag = (k) => Q.has(k) && Q.get(k) !== '0' && Q.get(k) !== 'false';
+const F = { present: Q.has('present'), safe: flag('safe'), test: flag('test'), speed: flag('speed'), perf: flag('perf'), play: Q.has('play') };
+const mqRM = matchMedia('(prefers-reduced-motion: reduce)');
+let RM = mqRM.matches;
+const UA = navigator.userAgent;
+const IOS = /iP(hone|ad|od)/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const body = document.body;
+const $ = (s, r = document) => r.querySelector(s);
+
+/* -------------------------------------------------------------- modules */
+// The film works even when WebAudio is unavailable. Nothing waits on audio.
+function sfx(name, ...args) { try { return Audio[name](...args); } catch { /* audio must never break the film */ } }
+
+/* ------------------------------------------------------------------ DOM */
+export function h(tag, attrs, ...kids) {
+  const [t, ...cls] = tag.split('.');
+  const el = document.createElement(t || 'div');
+  if (cls.length) el.className = cls.join(' ');
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'text') el.textContent = v;
+      else if (k === 'html') el.innerHTML = v;            // static, author-written strings only
+      else if (k === 'style') el.style.cssText = v;
+      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : String(k));
+  return el;
+}
+// Headline with a static bloom duplicate behind it (blur is never animated).
+function glow(tag, text, cls = '') {
+  return h(`${tag}.glow${cls ? '.' + cls : ''}`, null, h('span.bl', { 'aria-hidden': 'true', text }), h('span.tx', { text }));
+}
+
+const D = {
+  app: $('#app'), stage: $('#stage'), far: $('#far'), mid: $('#mid'), crt: $('#crt'),
+  scene3d: $('#fx-scene'), rain: $('#fx-rain'), glitch: $('#glitch'),
+  cue: $('#cue'), cueBox: $('#cue-box'), choices: $('#choices'), chMeta: $('#ch-meta'),
+  allow: $('#btn-allow'), refuse: $('#btn-refuse'), notifs: $('#notifs'), toasts: $('#toasts'),
+  flash: $('#flash'), wipe: $('#wipe'), perf: $('#perf'),
+  clock: $('#sb-clock'), bat: $('#sb-bat'), foot: $('#chip-foot'), declined: $('#chip-trust'),
+  mute: $('#btn-mute'), skip: $('#btn-skip'), fs: $('#btn-fs'),
+};
+
+/* ------------------------------------------------------- abort + timing */
+const ABORT = Symbol('abort');
+let epoch = 0;
+const aborters = new Set();
+function abortAll() {
+  epoch++;
+  const list = [...aborters]; aborters.clear();
+  for (const f of list) { try { f(); } catch { /* ignore */ } }
+}
+function guard(p) {
+  const my = epoch;
+  return new Promise((res, rej) => {
+    const f = () => rej(ABORT);
+    aborters.add(f);
+    Promise.resolve(p).then(
+      (v) => { aborters.delete(f); if (my === epoch) res(v); else rej(ABORT); },
+      (e) => { aborters.delete(f); rej(e); },
+    );
+  });
+}
+const quiet = (p) => { Promise.resolve(p).catch(() => {}); return p; };   // fire-and-forget safely
+// A timer that only counts time while the page is visible.
+function sleepRaw(ms) {
+  return new Promise((res) => {
+    let left = ms, last = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      if (!document.hidden) left -= now - last;
+      last = now;
+      if (left <= 0) res(); else setTimeout(tick, Math.min(left, 120));
+    };
+    setTimeout(tick, Math.min(ms, 120));
+  });
+}
+const wait = (ms) => guard(sleepRaw(F.speed ? Math.min(ms, 40) : ms));
+const whenVisible = () => (document.hidden ? new Promise((r) => {
+  const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } };
+  document.addEventListener('visibilitychange', f);
+}) : Promise.resolve());
+const frames = (n) => new Promise((r) => { const s = () => (--n <= 0 ? r() : requestAnimationFrame(s)); requestAnimationFrame(s); });
+
+/* ---------------------------------------------------------------- state */
+const S = {
+  grant: { geo: false, cam: false, mic: false },
+  asked: { geo: false, cam: false, mic: false },
+  declined: 0, ipPending: false, running: false, scene: 'gate',
+};
+const grants = () => (S.grant.geo ? 1 : 0) + (S.grant.cam ? 1 : 0) + (S.grant.mic ? 1 : 0);
+const footprint = () => 12 + (S.grant.geo ? 24 : 0) + (S.grant.cam ? 28 : 0) + (S.grant.mic ? 32 : 0);
+function resetState() {
+  S.grant = { geo: false, cam: false, mic: false };
+  S.asked = { geo: false, cam: false, mic: false };
+  S.declined = 0;
+  updateChips(); heat();
+}
+function record(kind, allowed) {
+  S.asked[kind] = true;
+  S.grant[kind] = !!allowed;
+  if (!allowed) S.declined++;
+  updateChips(); heat();
+}
+function updateChips() {
+  D.foot.textContent = `FOOTPRINT ${String(footprint()).padStart(2, '0')}%`;
+  D.declined.textContent = `DECLINED ${S.declined}/3`;
+}
+function heat() {
+  const g = grants();
+  body.dataset.heat = String(g);        // corruption = g / 3; the whole page reads it
+  FX.Glitch.ambient(D.cue.classList.contains('on') && Narr.level === 0 ? 0 : g);
+  FX.Scene3D.set({ heat: g / 3 });
+}
+
+/* --------------------------------------------------------------- moods */
+function accRGB() {
+  const v = getComputedStyle(body).getPropertyValue('--acc-c').trim().split(/[\s,]+/).map(Number);
+  return v.length === 3 && v.every((n) => Number.isFinite(n)) ? v : [56, 240, 255];
+}
+function mood(m) {
+  body.dataset.mood = m;
+  const c = accRGB();
+  FX.Scene3D.set({ tint: c.map((n) => n / 255) });
+  FX.Rain.tint(c.join(','), m === 'calm' ? 0.55 : m === 'alarm' ? 1.35 : 1);
+}
+function density(v, snap = false) { FX.setDensity(v, { snap }); if (started) sfx('intensity', Math.min(1, v)); }
+function hud(mode) { body.dataset.hud = mode; }
+
+/* ------------------------------------------------------------------ cues */
+// The text is the only narrator. A cue reveals its line, then holds it for its full read time:
+// max(2200ms, chars × 55ms), long enough to read twice. Nothing waits on audio, ever.
+//
+// "Clean, then wrong" (spec §4). Six corruption layers, two per granted permission:
+//   1 grant  -> L1 chromate (CSS)           + L2 glyph hold/flicker (JS)
+//   2 grants -> L3 per-char jitter ±1px (CSS) + L4 ▓ ░ █ ┼ substitution ~200ms (JS)
+//   3 grants -> L5 baseline drop / uneven tracking (static) + L6 masked 3px slices (JS + CSS)
+// *.deny and rev.* cues force level 0. The ALLOW/REFUSE buttons live outside this and never corrupt.
+const readTime = (text) => Math.max(2200, text.length * 55);
+const holdText = (text) => guard(sleepRaw(readTime(text)));
+const SUBS = ['▓', '░', '█', '┼'];
+const FLICK = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789#%&*/<>';
+const Narr = {
+  chars: [], effectTimer: 0, resetTimer: 0, level: 0,
+  render(text, level, pos) {
+    this.stopFx();
+    this.level = level;
+    const box = D.cueBox;
+    box.textContent = '';
+    box.dataset.text = text;
+    D.cue.dataset.lv = String(level);
+    D.cue.dataset.pos = pos;
+    D.cue.className = 'on';
+    this.chars = [];
+    const words = text.split(' ');
+    words.forEach((word, wi) => {
+      const w = h('span.w');
+      if (level >= 3) {                                    // L5: off its axis, uneven tracking
+        w.style.transform = `translateY(${(Math.random() * 2).toFixed(1)}px)`;
+        w.style.letterSpacing = `${(0.04 + Math.random() * 0.04).toFixed(3)}em`;
+      }
+      for (const ch of word) {
+        const c = h('span.ch.pre', { text: ch });
+        c.style.setProperty('--i', String(this.chars.length));
+        c.dataset.c = ch;
+        w.append(c);
+        this.chars.push(c);
+      }
+      box.append(w);
+      if (wi < words.length - 1) box.append(' ');
+    });
+  },
+  async reveal(my, msPerChar) {
+    if (!msPerChar || RM || F.speed) { for (const c of this.chars) c.classList.remove('pre'); return; }
+    for (let i = 0; i < this.chars.length; i++) {
+      if (my !== epoch) throw ABORT;
+      const c = this.chars[i];
+      c.classList.remove('pre');
+      if (i % 2 === 0 && c.dataset.c !== ' ') sfx('tick');
+      await guard(sleepRaw(msPerChar));
+    }
+  },
+  startFx() {
+    if (RM || F.speed || this.level < 1) return;
+    const letters = this.chars.filter((c) => /^[a-z0-9]$/i.test(c.dataset.c));
+    if (!letters.length) return;
+    let layer = 0;
+    this.effectTimer = setInterval(() => {
+      if (document.hidden || RM) return;
+      const c = letters[Math.random() * letters.length | 0];
+      if (layer === 0) {                                   // L2: 2–3 re-renders, then settle
+        let rerenders = 2 + (Math.random() * 2 | 0);
+        const flicker = () => {
+          c.textContent = rerenders-- ? FLICK[Math.random() * FLICK.length | 0] : c.dataset.c;
+          if (rerenders >= 0) this.resetTimer = setTimeout(flicker, 40);
+        };
+        flicker();
+      } else if (layer === 1) {                            // L4: substitute a single glyph
+        c.textContent = SUBS[Math.random() * SUBS.length | 0];
+        this.resetTimer = setTimeout(() => { c.textContent = c.dataset.c; }, 200);
+      } else {                                             // L6: displace a 3px text mask
+        const box = D.cueBox;
+        const char = c.getBoundingClientRect(), bounds = box.getBoundingClientRect();
+        const band = char.top - bounds.top + char.height * (0.2 + Math.random() * 0.6);
+        box.style.setProperty('--st', `${Math.max(0, Math.min(bounds.height - 3, band))}px`);
+        box.style.setProperty('--sx', Math.random() < 0.5 ? '-4px' : '4px');
+        box.classList.add('sl');
+        this.resetTimer = setTimeout(() => box.classList.remove('sl'), 110);
+      }
+      layer = (layer + 1) % this.level;
+    }, 650);
+  },
+  stopFx() {
+    clearInterval(this.effectTimer);
+    clearTimeout(this.resetTimer);
+    D.cueBox.classList.remove('sl');
+    for (const c of this.chars) if (c.textContent !== c.dataset.c) c.textContent = c.dataset.c;
+  },
+  clear() { this.stopFx(); D.cue.className = ''; D.cueBox.textContent = ''; this.chars = []; },
+};
+
+async function cue(id, { pos = 'low', keep = false, text: override = null, duck = true, instant = false } = {}) {
+  const my = epoch;
+  const text = override || SCRIPT[id];
+  if (!text) return;
+  if (my !== epoch) throw ABORT;
+  await guard(whenVisible());
+  const clean = NEVER_CORRUPT.has(id) || id.endsWith('.deny') || id.startsWith('rev.');
+  const level = clean || RM ? 0 : grants();
+  duck = duck && !Live.micSilenced;                         // never duck around a sting (they compose badly)
+  if (duck) sfx('duck', true);
+  FX.setHush(true);                                         // the tunnel backs off, resentfully
+  try {
+    Narr.render(text, level, pos);
+    if (clean) {
+      FX.Glitch.ambient(0);
+      body.classList.remove('glitch-1', 'glitch-2', 'glitch-3');
+    }
+    await Narr.reveal(my, instant ? 0 : id.startsWith('rev.') ? 62 : level ? 24 : 34);
+    Narr.startFx();
+    await holdText(text);                                  // full read time, even under ?speed
+  } finally {
+    if (my === epoch) {
+      if (duck && !Live.micSilenced) sfx('duck', false);
+      FX.setHush(false);
+      if (!keep) Narr.clear(); else Narr.stopFx();
+      if (clean) heat();
+    }
+  }
+}
+// A short non-script line (e.g. the countdown timeout). Clean, not awaited by the film.
+function note(text) {
+  const n = h('p.note', { text });
+  D.cue.parentNode.insertBefore(n, D.cue);
+  setTimeout(() => n.remove(), readTime(text));
+}
+
+/* ----------------------------------------------------------- typewriter */
+async function type(el, text, { cps = 40, tick = true } = {}) {
+  const my = epoch;
+  if (RM || F.speed) { el.textContent = text; return; }
+  el.textContent = '';
+  el.classList.add('typing');
+  const step = 1000 / cps;
+  for (let i = 1; i <= text.length; i++) {
+    if (my !== epoch) throw ABORT;
+    el.textContent = text.slice(0, i);
+    if (tick && i % 2 === 0 && text[i - 1] !== ' ') sfx('tick');
+    await guard(sleepRaw(step));
+  }
+  el.classList.remove('typing');
+}
+
+/* ---------------------------------------------------------- transitions */
+let lastFlash = -Infinity;
+function hideFlash() {
+  D.flash.style.opacity = '0';
+  D.flash.hidden = true;
+  D.flash.className = '';
+}
+async function cut(kind = 'flash') {
+  if (RM || F.speed || document.hidden) return;
+  if (kind === 'deny') {                                  // clean 90ms wipe, no flash
+    D.wipe.classList.remove('go'); void D.wipe.offsetWidth; D.wipe.classList.add('go');
+    return;
+  }
+  const now = performance.now();
+  if (now - lastFlash < 340) return;
+  await guard(frames(1));
+  if (document.hidden || RM) return;
+  lastFlash = now;
+  D.flash.hidden = false;
+  D.flash.style.removeProperty('opacity');
+  D.flash.className = kind === 'white' ? 'on white' : 'on';
+  FX.Glitch.burst(3, 60);
+  try { await guard(frames(2)); } finally { hideFlash(); }
+}
+
+/* ---------------------------------------------------------------- mount */
+let sceneEnds = new Set();
+function onEnd(fn) { sceneEnds.add(fn); }
+function runEnds() { const l = [...sceneEnds]; sceneEnds = new Set(); for (const f of l) { try { f(); } catch { /* ignore */ } } }
+const SCORE_SECTIONS = { hijack: 'boot', open: 'coldopen', void: 'coldopen', target: 'target', ask: 'ask', receipt: 'receipt', reveal: 'reveal', finale: 'finale' };
+function mount(name, { cls = '', parallax = true } = {}) {
+  const prev = [...D.stage.querySelectorAll('.scene')];
+  const root = h(`section.scene.scene-${name}${cls ? '.' + cls : ''}`, { 'data-scene': name });
+  const near = h('div.d-near'), fore = h('div.d-fore');
+  root.append(near, fore);
+  D.stage.append(root);
+  for (const p of prev) p.remove();                       // hard cut: same frame
+  body.dataset.scene = name;
+  S.scene = name;
+  if (SCORE_SECTIONS[name]) sfx('section', SCORE_SECTIONS[name]);
+  FX.Parallax.setScene(parallax && !RM ? [{ el: near, f: 0.45 }, { el: fore, f: 1 }] : []);
+  return { root, near, fore };
+}
+
+/* -------------------------------------------------------------- toasts */
+function toast(text, kind = '') {
+  const t = h(`div.toast${kind ? '.' + kind : ''}`, { role: 'status', text });
+  D.toasts.append(t);
+  setTimeout(() => t.remove(), 2400);
+}
+
+/* ------------------------------------------------- fictional notifications */
+// FICTION. These are drawn by this page. No Notification API, no permission, no real data.
+function notify({ app, glyph, msg, ttl = 4000 }) {
+  const n = h('div.notif', { 'aria-hidden': 'true' },
+    h('span.n-ico', { 'data-g': glyph, html: NOTIF_GLYPHS[glyph] || '' }),
+    h('div.n-body', null,
+      h('div.n-head', null, h('b', { text: app }), h('time', { text: 'now' })),
+      h('p', { text: msg })));
+  D.notifs.prepend(n);
+  sfx('pop');
+  requestAnimationFrame(() => n.classList.add('in'));
+  setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 280); }, F.speed ? 300 : ttl);
+}
+const NOTIF_GLYPHS = {
+  msg: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-4 4v-4H4z"/></svg>',
+  bank: '<svg viewBox="0 0 24 24"><path d="M3 9l9-5 9 5M5 10v7M9.5 10v7M14.5 10v7M19 10v7M3 19h18"/></svg>',
+  photo: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5M5.6 5.6l3.5 3.5M14.9 14.9l3.5 3.5M5.6 18.4l3.5-3.5M14.9 9.1l3.5-3.5"/></svg>',
+};
+
+/* ------------------------------------------------------------- takeover */
+const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+const isFS = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+let fsPromise = Promise.resolve(false);
+function requestFS() {
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!fn) return Promise.resolve(false);
+  try {
+    const p = fn.call(el, { navigationUI: 'hide' });
+    return Promise.resolve(p).then(() => isFS(), () => false);
+  } catch { return Promise.resolve(false); }
+}
+function exitFS() {
+  try {
+    const fn = document.exitFullscreen || document.webkitExitFullscreen;
+    if (fn && isFS()) quiet(Promise.resolve(fn.call(document)));
+  } catch { /* never trap the user, never throw */ }
+}
+function lockPortrait() {
+  try { const p = screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait'); if (p && p.catch) p.catch(() => {}); } catch { /* Android only */ }
+}
+let wakeLock = null, wakePending = false, wantWake = false;
+async function wakeOn() {
+  wantWake = true;
+  if (!('wakeLock' in navigator) || document.hidden || wakePending || (wakeLock && !wakeLock.released)) return;
+  wakePending = true;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!wantWake || document.hidden) { quiet(lock.release()); return; }
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch { /* optional */ }
+  finally { wakePending = false; }
+}
+function wakeOff() {
+  wantWake = false;
+  try { if (wakeLock) quiet(wakeLock.release()); } catch { /* ignore */ }
+  wakeLock = null;
+}
+function onFSChange() {
+  body.classList.toggle('fs', isFS());
+  D.fs.hidden = !fsSupported;
+  D.fs.setAttribute('aria-label', isFS() ? 'Exit full screen' : 'Enter full screen');
+  D.fs.textContent = isFS() ? '⤢' : '⤡';
+  requestAnimationFrame(() => { FX.Scene3D.resize(); FX.Rain.resize(); });
+}
+
+/* ---------------------------------------------------- live media registry */
+const Live = { streams: new Set(), ctxs: new Set(), videos: new Set(), stops: new Set(), token: 0, micSilenced: false };
+// While a microphone is live, the score is silenced so the phone's speaker cannot feed back
+// into the waveform. Restored only by release(), after every track has been stopped.
+function silenceForMic() {
+  if (Live.micSilenced) return;
+  Live.micSilenced = true;
+  sfx('mute', true);
+  sfx('drone', false);
+  sfx('duck', true);
+}
+function restoreAfterMic() {
+  if (!Live.micSilenced || Live.streams.size) return;    // never restore while a stream is live
+  Live.micSilenced = false;
+  sfx('duck', false);
+  if (S.running && S.scene === 'ask') sfx('drone', true, 0.6);
+  sfx('mute', muted || document.hidden);
+}
+function stopStream(s) {
+  try { s.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+  Live.streams.delete(s);
+}
+// The one function that lets go of everything. Idempotent. Safe to call any time.
+function release({ keepMicSilent = false } = {}) {
+  Live.token++;                                       // any in-flight permission result is now stale
+  current?.cancelPending();
+  for (const s of [...Live.streams]) stopStream(s);
+  for (const f of [...Live.stops]) { try { f(); } catch { /* ignore */ } }
+  Live.stops.clear();
+  for (const v of [...Live.videos]) { try { v.pause(); v.srcObject = null; } catch { /* ignore */ } }
+  Live.videos.clear();
+  for (const c of [...Live.ctxs]) { try { quiet(c.close()); } catch { /* ignore */ } }
+  Live.ctxs.clear();
+  if (!keepMicSilent) restoreAfterMic();
+}
+
+/* ------------------------------------------------------------- permissions */
+// THE ONLY CALL SITES of geolocation / getUserMedia in the whole project.
+// Perm.start() is invoked only from onAllowTap(), i.e. inside the ALLOW click handler.
+const Perm = {
+  start(kind) {
+    if (F.safe) return simulate(kind);                // ?safe=1: never touches a real API
+    if (kind === 'geo') return geoRequest();
+    if (kind === 'cam') return mediaRequest({ video: { facingMode: 'user' } });
+    if (kind === 'mic') {
+      const actx = analysisContext();                 // created inside the tap so iOS lets it run
+      if (actx) Live.ctxs.add(actx);
+      return mediaRequest({ audio: true }).then((r) => {
+        if (r.ok && Live.ctxs.has(actx)) r.actx = actx;
+        else if (Live.ctxs.delete(actx)) { try { quiet(actx.close()); } catch { /* ignore */ } }
+        return r;
+      });
+    }
+    return Promise.resolve({ ok: false, reason: 'unsupported' });
+  },
+};
+function analysisContext() {
+  // Visualisation only: MediaStreamSource -> AnalyserNode. Never connected to speakers,
+  // never recorded. Audio output is audio.js's job, not this.
+  try {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    const c = new C();
+    if (c.resume) quiet(c.resume());
+    return c;
+  } catch { return null; }
+}
+function simulate(kind) {
+  return sleepRaw(F.speed ? 50 : 900).then(() => ({ ok: true, simulated: true, accuracy: kind === 'geo' ? 18 : null }));
+}
+function geoRequest() {
+  return new Promise((res) => {
+    if (!window.isSecureContext) return res({ ok: false, reason: 'insecure' });
+    if (!('geolocation' in navigator)) return res({ ok: false, reason: 'unsupported' });
+    const tok = Live.token;
+    let done = false, to = 0;
+    const fin = (r) => { if (done) return; done = true; clearTimeout(to); res(r); };
+    to = setTimeout(() => fin({ ok: false, reason: 'nohandshake' }), 20000);
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          // Only the scene receives the fix, already rounded for display. No global copy.
+          if (tok !== Live.token) return fin({ ok: false, reason: 'released' });
+          if (!pos?.coords) return fin({ ok: false, reason: 'unavailable' });
+          const { latitude, longitude, accuracy, altitude, heading, speed } = pos.coords;
+          const coord = (n) => Number.isFinite(n) ? n.toFixed(4) : null;
+          fin({ ok: true, latitude: coord(latitude), longitude: coord(longitude),
+            accuracy, altitude, heading, speed, timestamp: pos.timestamp });
+        },
+        (err) => fin({ ok: false, reason: err?.code === 1 ? 'os' : 'unavailable' }),
+        { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 });
+    } catch { fin({ ok: false, reason: 'unsupported' }); }
+  });
+}
+function mediaRequest(constraints) {
+  return new Promise((res) => {
+    if (!window.isSecureContext) return res({ ok: false, reason: 'insecure' });
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== 'function') return res({ ok: false, reason: 'unsupported' });
+    const tok = Live.token;
+    let done = false, to = 0;
+    const fin = (r) => { if (done) return false; done = true; clearTimeout(to); res(r); return true; };
+    to = setTimeout(() => fin({ ok: false, reason: 'nohandshake' }), 20000);
+    let p;
+    try { p = md.getUserMedia(constraints); } catch { fin({ ok: false, reason: 'unsupported' }); return; }
+    p.then((stream) => {
+      // A stream that arrives after we gave up (timeout, skip, tab hidden) is stopped on arrival.
+      if (done || tok !== Live.token) { stopStream(stream); fin({ ok: false, reason: 'released' }); return; }
+      Live.streams.add(stream);
+      fin({ ok: true, stream, openedAt: performance.now() });
+    }, (err) => {
+      const n = err && err.name;
+      fin({ ok: false, reason: n === 'NotAllowedError' || n === 'SecurityError' || n === 'PermissionDeniedError' ? 'os'
+        : n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError' ? 'nodevice' : 'unavailable' });
+    });
+  });
+}
+
+/* ------------------------------------------------------- decision shell */
+let current = null;      // the live offer, if any
+function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
+  const total = (F.speed ? 2 : seconds) * 1000;
+  let decided = false, pending = false, counting = false, left = total, iv = 0, riser = false, lastWhole = Math.ceil(total / 1000);
+  let resolveR;
+  const result = new Promise((r) => { resolveR = r; });
+  const num = ring && ring.querySelector('.num');
+  const arc = ring && ring.querySelector('.fg');
+  const paint = () => {
+    if (num) num.textContent = String(Math.max(0, Math.ceil(left / 1000)));
+    if (arc) arc.style.strokeDashoffset = String((1 - left / total) * 100);
+    if (ring) ring.classList.toggle('late', left <= 3000);
+  };
+  const hide = () => {
+    clearInterval(iv);
+    aborters.delete(cancel);
+    if (current !== api) return;
+    D.choices.hidden = true;
+    D.choices.classList.remove('waiting');
+    body.classList.remove('has-choices');
+    current = null;
+  };
+  const finish = (r) => { decided = true; pending = false; hide(); resolveR(r); };
+  const cancel = () => finish({ choice: 'deny', reason: 'released' });
+  const api = {
+    get decided() { return decided; },
+    get result() {
+      return result.then((r) => r.stream && !Live.streams.has(r.stream) ? { choice: 'deny', reason: 'released' } : r);
+    },
+    cancelPending() { if (pending) cancel(); },
+    allowTap() {
+      if (decided || (hold && !counting)) return;
+      decided = pending = true;
+      clearInterval(iv);
+      if (kind === 'mic') silenceForMic();              // mute before asking, including a remembered grant
+      let p;
+      try { p = Perm.start(kind); } catch { p = Promise.resolve({ ok: false, reason: 'unsupported' }); }
+      sfx('pop');
+      D.choices.classList.add('waiting');
+      D.allow.disabled = true;
+      D.chMeta.textContent = F.safe ? 'SIMULATING HANDSHAKE — SAFE MODE' : 'AWAITING HANDSHAKE — YOUR MOVE';
+      if (onWaiting) { try { onWaiting(); } catch { /* ignore */ } }
+      p.then((r) => {
+        if (pending) finish(r?.ok ? { choice: 'allow', ...r } : { choice: 'deny', reason: r?.reason || 'unavailable' });
+      }, () => { if (pending) finish({ choice: 'deny', reason: 'unavailable' }); });
+    },
+    refuseTap() {
+      if ((hold && !counting) || (decided && !pending)) return;
+      const interrupted = pending;
+      finish({ choice: 'deny', reason: 'button' });
+      if (interrupted) release({ keepMicSilent: kind === 'mic' });
+    },
+    countdown() {
+      if (decided || counting) return;
+      counting = true;
+      D.allow.disabled = D.refuse.disabled = false;
+      if (ring) ring.classList.add('run');
+      let last = performance.now();
+      iv = setInterval(() => {
+        const now = performance.now(), dt = now - last; last = now;
+        if (document.hidden || decided) return;
+        left -= dt;
+        paint();
+        const whole = Math.ceil(left / 1000);
+        if (whole !== lastWhole) { lastWhole = whole; if (whole > 0) sfx('tick'); }
+        if (!riser && left <= 2000) { riser = true; sfx('riser', 2); }
+        if (left <= 0) {
+          finish({ choice: 'deny', reason: 'timeout' });
+        }
+      }, 100);
+    },
+  };
+  current = api;
+  D.chMeta.textContent = F.safe ? 'SAFE MODE — NOTHING REAL IS REQUESTED' : 'REAL REQUEST — YOUR BROWSER ASKS NEXT. NOTHING IS STORED.';
+  D.allow.disabled = D.refuse.disabled = hold;
+  D.choices.hidden = false;
+  body.classList.add('has-choices');
+  paint();
+  aborters.add(cancel);
+  return api;
+}
+D.allow.addEventListener('click', (e) => { if (e.isTrusted) current?.allowTap(); });
+D.refuse.addEventListener('click', (e) => { if (e.isTrusted) current?.refuseTap(); });
+
+/* ----------------------------------------------------------- fingerprint */
+// Everything here is readable by any web page without asking. Read locally, shown, never sent.
+const motion = { peak: 0, y: 0, last: 0, firstTouch: null };
+addEventListener('touchstart', (e) => {
+  if (!e.isTrusted || !e.touches.length) return;
+  const now = performance.now();
+  motion.firstTouch ??= now;
+  motion.last = now;
+  motion.y = e.touches[0].clientY;
+}, { passive: true });
+addEventListener('touchmove', (e) => {
+  const touch = e.touches[0];
+  if (!e.isTrusted || !touch) return;
+  const t = performance.now();
+  motion.peak = Math.max(motion.peak, 1000 * Math.abs(touch.clientY - motion.y) / Math.max(1, t - motion.last));
+  motion.last = t;
+  motion.y = touch.clientY;
+}, { passive: true });
+let lastWheel = 0;
+addEventListener('wheel', (e) => {
+  if (!e.isTrusted) return;
+  const now = performance.now(), unit = [1, 16, innerHeight][e.deltaMode] || 1;
+  const elapsed = Math.min(120, now - lastWheel);
+  if (lastWheel && elapsed > 0) motion.peak = Math.max(motion.peak, 1000 * Math.abs(e.deltaY) * unit / elapsed);
+  lastWheel = now;
+}, { passive: true });
+
+const display = (v) => v == null || v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? '—' : String(v);
+const limit = (s, n) => s?.length > n ? `${s.slice(0, n - 1)}…` : s;
+function timeZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; }
+}
+function region(zone) {
+  const city = zone?.split('/').at(-1)?.replaceAll('_', ' ');
+  if (!zone?.includes('/') || zone.startsWith('Etc/') || !city) return undefined;
+  const country = { Kolkata: 'IN', London: 'GB', Paris: 'FR', Berlin: 'DE', Tokyo: 'JP', Seoul: 'KR',
+    'New York': 'US', 'Los Angeles': 'US', Toronto: 'CA', Sydney: 'AU', Singapore: 'SG' }[city];
+  return `${country ? `${country} / ` : ''}${city} · DERIVED`;
+}
+function localClock() {
+  const d = new Date(), offset = -d.getTimezoneOffset();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} UTC${offset < 0 ? '−' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+}
+function gpuName() {
+  const active = FX.Scene3D.ok;
+  let r;
+  try {
+    const canvas = active ? D.scene3d : document.createElement('canvas');
+    const gl = canvas.getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    if (ext) r = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+    if (!active) gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { /* unmasked renderer not exposed */ }
+  if (!r) return undefined;
+  const m = r.match(/^ANGLE \(([^,]+),\s*([^,(]+)/);
+  if (m) r = m[2];
+  r = r.replace(/\s*(Direct3D|OpenGL|Vulkan|Metal).*$/i, '').replace(/\(0x[0-9a-f]+\)/ig, '').trim();
+  return r || undefined;
+}
+async function optionalRead(read) {
+  let timer;
+  try {
+    return await Promise.race([read(), new Promise((r) => { timer = setTimeout(r, 650); })]);
+  } catch { return undefined; }
+  finally { clearTimeout(timer); }
+}
+let batteryInfo = null;
+async function readBattery() {
+  if (batteryInfo) return batteryInfo;
+  const b = await optionalRead(() => navigator.getBattery?.());
+  if (Number.isFinite(b?.level)) {
+    batteryInfo = b;
+    const upd = () => { D.bat.textContent = `${Math.round(b.level * 100)}%`; };
+    upd();
+    b.addEventListener?.('levelchange', upd);
+    return b;
+  }
+}
+function modelFromUA() {
+  const android = UA.match(/Android [^;)]+;\s*([^;)]+?)(?:\s+Build\/[^;)]+)?[;)]/i)?.[1].trim();
+  return android && android !== 'K' ? android : UA.match(/\b(iPhone|iPad|iPod)\b/)?.[0];
+}
+function osFromUA() {
+  const match = UA.match(/(Android|Windows NT|CPU(?: iPhone)? OS|Mac OS X) ([\d._]+)/);
+  if (!match) return undefined;
+  return `${match[1].startsWith('CPU') ? 'iOS' : match[1]} ${match[2].replaceAll('_', '.')}`;
+}
+function networkText(c) {
+  return [c?.effectiveType?.toUpperCase(), Number.isFinite(c?.downlink) ? `${c.downlink} Mbps` : '',
+    Number.isFinite(c?.rtt) ? `${c.rtt} ms` : ''].filter(Boolean).join(' · ');
+}
+const hexHash = (s) => FX.hash(s).toString(16).toUpperCase().padStart(8, '0');
+let address;
+function fabricatedIP() {
+  if (!address) {
+    const hash = FX.hash([UA, screen.width, screen.height, timeZone(), navigator.language].join('|'));
+    const publicOctets = [23, 31, 45, 51, 66, 72, 82, 86, 95, 104, 109, 125, 136, 145, 151, 162, 177, 184, 199, 211];
+    address = [publicOctets[(hash >>> 24) % publicOctets.length], (hash >>> 16) & 255, (hash >>> 8) & 255, 1 + (hash & 255) % 254].join('.');
+  }
+  return address;
+}
+async function fingerprint() {
+  const [b, ua, sensors] = await Promise.all([
+    readBattery(),
+    optionalRead(() => navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion'])),
+    optionalRead(async () => {
+      const devices = await navigator.mediaDevices?.enumerateDevices?.();
+      if (!devices) return undefined;
+      const cams = devices.filter((d) => d.kind === 'videoinput').length;
+      const mics = devices.filter((d) => d.kind === 'audioinput').length;
+      return `${cams} CAM · ${mics} MIC`;
+    }),
+  ]);
+  const zone = timeZone(), dpr = window.devicePixelRatio;
+  const lang = navigator.language, langs = navigator.languages?.join(', ');
+  const platform = navigator.userAgentData?.platform || navigator.platform;
+  const os = ua?.platform && ua?.platformVersion ? `${ua.platform} ${ua.platformVersion}` : osFromUA() || platform;
+  const gpu = gpuName(), cores = navigator.hardwareConcurrency, memory = navigator.deviceMemory, touch = navigator.maxTouchPoints;
+  const c = navigator.connection;
+  const groups = [
+    ['YOU', [
+      ['REGION', region(zone)], ['LOCALE', lang], ['LANGUAGES', limit(langs, 26)], ['CLOCK', localClock], ['PLATFORM', platform],
+    ]],
+    ['DEVICE', [
+      ['MODEL', limit(ua?.model || modelFromUA(), 30)], ['SO', os],
+      ['SCREEN', `${display(screen.width)} × ${display(screen.height)} @ ${display(dpr)}`],
+      ['COLOUR', Number.isFinite(screen.colorDepth) ? `${screen.colorDepth}-bit` : null],
+      ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : null], ['GPU', limit(gpu, 26)],
+    ]],
+    ['ROOM', [
+      ['BATTERY', b ? () => `${Math.round(b.level * 100)}% · ${b.charging ? 'CHARGING' : 'ON BATTERY'}` : null],
+      ['NETWORK', networkText(c)], ['SAVER', typeof c?.saveData === 'boolean' ? (c.saveData ? 'ON' : 'OFF') : null],
+      ['SENSORS', sensors], ['TOUCH', touch],
+    ]],
+    ['BEHAVIOUR', [
+      ['SCROLL', () => `${Math.round(motion.peak)} PX/S`], ['DWELL', () => `${(performance.now() / 1000).toFixed(1)} S`],
+      ['HESITATION', () => motion.firstTouch == null ? '—' : `${(motion.firstTouch / 1000).toFixed(2)} S`],
+    ]],
+  ];
+  const fields = [screen.width, screen.height, dpr, screen.colorDepth, cores, memory, platform, gpu, zone, langs, touch].map(display);
+  const stable = fields.join('|');
+  const sig = hexHash(stable) + hexHash(`FP|${stable}`).slice(0, 4);
+  const entropy = fields.filter((v) => v !== '—').length; // rough one-bit-per-observed-field estimate
+  const unique = (10 ** Math.round(Math.log10(2 ** entropy))).toLocaleString('en-US');
+  FX.Chatter.seed(sig);
+  return { groups, sig, entropy, unique };
+}
+async function priorGrants() {
+  if (F.safe) return [];
+  const out = [];
+  try {
+    if (!navigator.permissions || typeof navigator.permissions.query !== 'function') return out;
+    for (const name of ['camera', 'microphone']) {
+      try { const st = await navigator.permissions.query({ name }); if (st && st.state === 'granted') out.push(name); } catch { /* unsupported name */ }
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
+/* ------------------------------------------------------------------ HUD */
+function clockTick() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  D.clock.textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+let muted = false;
+D.mute.addEventListener('click', () => {
+  if (!started) return;
+  muted = !muted;
+  sfx('mute', muted || Live.micSilenced);           // never unmute into a live microphone
+  D.mute.setAttribute('aria-pressed', String(muted));
+  D.mute.textContent = muted ? 'MUTED' : 'SND';
+});
+D.skip.addEventListener('click', () => skipToEnd());
+D.fs.addEventListener('click', (e) => { if (!started || !e.isTrusted) return; if (isFS()) exitFS(); else fsPromise = requestFS(); });
+
+/* ---------------------------------------------------------------- share */
+const pageURL = () => location.origin + location.pathname;
+async function share() {
+  const url = pageURL();
+  try {
+    if (navigator.share) { await navigator.share({ title: 'THE FOOTPRINT', text: 'Three permissions. Nothing leaves your phone.', url }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(url); toast('LINK COPIED'); return; } catch { /* no clipboard */ }
+  toast(url);
+}
+const iosNeedsInstall = () => IOS && !document.documentElement.requestFullscreen && !navigator.standalone;
+
+/* ----------------------------------------------------------------- kit */
+const kit = {
+  h, glow, $, F, S, IOS,
+  rm: () => RM,
+  mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
+  offer, release, silenceForMic, record, grants, footprint, notify, toast, onEnd,
+  fingerprint, priorGrants, fabricatedIP, display, timeZone, live: Live, fx: FX, quiet, guard,
+  burst: (n, ms) => FX.Glitch.burst(n, ms),
+  rain: (on) => FX.Rain.on(on),
+  collapse: (v, snap = false) => FX.Scene3D.set({ collapse: v, snap }),
+  fsSettled: (ms) => Promise.race([fsPromise, sleepRaw(ms).then(() => isFS())]),
+  isFS, share, iosNeedsInstall, wakeOff,
+  replay: () => replay(),
+  black: (on) => body.classList.toggle('black', !!on),
+  clearCue: () => Narr.clear(),
+  alive: () => S.running,
+};
+
+/* --------------------------------------------------------------- runner */
+const byId = (id) => SCENES.find((s) => s.id === id);
+async function runFrom(ids) {
+  const my = epoch;
+  S.running = true;
+  try {
+    for (const id of ids) {
+      const sc = byId(id);
+      if (!sc) continue;
+      await sc.run(kit);
+      if (my !== epoch) throw ABORT;
+      runEnds();
+      release();
+    }
+    S.running = false;
+  } catch (e) {
+    if (my !== epoch) return;            // superseded (skip/replay): hardStop() already cleaned up
+    runEnds();
+    release();
+    if (e === ABORT) return;
+    // Any real failure: the reveal is mandatory.
+    if (S.scene === 'reveal' || S.scene === 'finale' || S.scene === 'end') return staticReveal();
+    abortAll();
+    return runFrom(['reveal']);
+  }
+}
+function hardStop() {
+  abortAll();
+  runEnds();
+  release();
+  Narr.clear();
+  document.querySelectorAll('.note').forEach((n) => n.remove());
+  D.choices.hidden = true; body.classList.remove('has-choices');
+  D.notifs.textContent = '';
+  hideFlash();
+  FX.setHush(false);
+  body.classList.remove('black');
+}
+function skipToEnd() {
+  if (!S.running || S.scene === 'reveal' || S.scene === 'end') return;
+  hardStop();
+  quiet(runFrom(['reveal']));
+}
+function replay() {
+  hardStop();
+  resetState();
+  wakeOn();
+  mood('neutral');
+  sfx('init');
+  sfx('sting', 'hijack');              // REPLAY is a tap, so this is in-gesture too
+  quiet(runFrom(SCENES.map((s) => s.id)));
+}
+function staticReveal() {
+  // Last-resort reveal with no timing: the statement must always appear.
+  release();
+  S.running = false;
+  Narr.clear();
+  sfx('stopAll');
+  wakeOff();
+  hud('min');
+  const { fore } = mount('end', { parallax: false });
+  mood('reveal'); density(0, true);
+  fore.append(h('div.end-scroll', null,
+    h('p.rv-tag', { text: 'SIMULATION ENDED' }),
+    S.ipPending ? h('p.rv-body', { text: SCRIPT['geo.reveal.2'] }) : null,
+    h('h2.rv-line', { text: 'NOTHING LEFT THIS DEVICE.' }),
+    h('h2.rv-line', { text: 'NOTHING WAS RECORDED.' })));
+}
+
+/* --------------------------------------------------------- global exits */
+document.addEventListener('visibilitychange', () => {
+  if (!started) return;
+  if (document.hidden) {
+    hideFlash();
+    release();                       // camera / mic never survive the page going away
+    sfx('mute', true);
+  } else {
+    sfx('mute', muted || Live.micSilenced);
+    if (wantWake) quiet(wakeOn());   // the system drops wake locks when hidden; take it back
+  }
+});
+addEventListener('pagehide', () => { if (started) { hideFlash(); release(); wakeOff(); sfx('stopAll'); } });
+addEventListener('error', () => { if (started) release(); });
+addEventListener('unhandledrejection', (e) => {
+  if (e.reason === ABORT) { e.preventDefault(); return; }
+  if (started) release();
+});
+document.addEventListener('fullscreenchange', onFSChange);
+document.addEventListener('webkitfullscreenchange', onFSChange);
+const onRM = () => {
+  RM = mqRM.matches;
+  body.classList.toggle('rm', RM);
+  FX.setReducedMotion(RM);
+  FX.Parallax.enable(fxStarted && !RM);
+  if (RM) { hideFlash(); Narr.stopFx(); FX.Scene3D.stop(); }
+  else if (fxStarted) startSceneFX();
+};
+if (mqRM.addEventListener) mqRM.addEventListener('change', onRM);
+
+/* ------------------------------------------------------------- presenter */
+function presenter() {
+  body.dataset.scene = 'present';
+  hud('off');
+  density(0.35, true);
+  const url = pageURL();
+  let qr = null;
+  try { qr = FX.qrSVG(url); } catch { qr = null; }
+  const https = location.protocol === 'https:';
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const { fore } = mount('present', { parallax: false });
+  const play = (safe) => { if (safe) F.safe = true; body.classList.toggle('safe', F.safe); gate(); };
+  fore.append(h('div.pr', null,
+    h('div.pr-l', null,
+      h('p.pr-kicker', { text: 'MOTH // 0x4A1F' }),
+      glow('h1', 'THE FOOTPRINT', 'pr-title chroma'),
+      h('p.pr-scan', { text: 'SCAN TO BEGIN · ~100 SECONDS' }),
+      h('ul.pr-check', null,
+        h('li', null, h('b', { text: 'SOUND ON' }), ' — silent switch off, volume up.'),
+        h('li', null, h('b', { text: 'DO NOT LOCK THE SCREEN' }), ' — it runs hands-free.'),
+        h('li', { class: https || local ? 'ok' : 'bad' }, h('b', { text: 'HTTPS REQUIRED' }),
+          https ? ' — this origin is HTTPS. Camera and mic will work.' : local ? ' — localhost works on this machine only. Phones need HTTPS.' : ' — this origin is NOT HTTPS. Phones will refuse camera, mic and location.')),
+      h('p.pr-note', { text: 'shortcut: phones connected is not tracked — there is no server, by design.' }),
+      h('div.pr-btns', null,
+        h('button.pbtn', { type: 'button', onclick: () => play(false), text: 'PLAY ON THIS SCREEN' }),
+        h('button.pbtn.ghost', { type: 'button', onclick: () => play(true), text: 'REHEARSE (SAFE MODE)' }))),
+    h('div.pr-r', null,
+      qr ? h('div.pr-qr', { html: qr.svg }) : h('p', { text: 'URL TOO LONG FOR QR' }),
+      h('p.pr-url', { text: url }))));
+}
+
+/* -------------------------------------------------------------- test card */
+function testCard() {
+  body.dataset.scene = 'test';
+  hud('off');
+  const { fore } = mount('test', { parallax: false });
+  const yes = (b) => (b ? 'YES' : 'no');
+  const md = navigator.mediaDevices;
+  const rows = [
+    ['getUserMedia', yes(md && typeof md.getUserMedia === 'function')],
+    ['geolocation', yes('geolocation' in navigator)],
+    ['navigator.permissions', yes(!!(navigator.permissions && navigator.permissions.query))],
+    ['Notification (API present; never used)', yes('Notification' in window)],
+    ['navigator.wakeLock', yes('wakeLock' in navigator)],
+    ['fullscreen API', yes(fsSupported)],
+    ['secure context', yes(window.isSecureContext)],
+    ['100dvh', yes(!!(window.CSS && CSS.supports && CSS.supports('height', '100dvh')))],
+    ['prefers-reduced-motion', yes(RM)],
+    ['WebGL API', yes('WebGLRenderingContext' in window)],
+    ['audio.js loaded', yes(!!Audio)],
+    ['safe mode', yes(F.safe)],
+  ];
+  const ul = h('ul.test-list');
+  for (const [k, v] of rows) ul.append(h('li', null, h('span', { text: k }), h('b', { text: v })));
+  fore.append(h('div.test', null, h('h1', { text: 'DIAGNOSTICS' }), ul,
+    h('p', { text: 'Nothing on this card requests a permission. It only checks what exists.' }),
+    h('button.pbtn', { type: 'button', text: 'RUN FILM', onclick: () => gate() })));
+}
+
+/* -------------------------------------------------------------------- gate */
+let started = false;
+function gate() {
+  started = false;
+  hud('off');
+  body.dataset.scene = 'gate';
+  density(0, true);
+  FX.Scene3D.set({ collapse: 0, snap: true });
+  const { root, fore } = mount('gate', { parallax: false });
+  const l1 = h('span.gate-line', { text: '[ ESTABLISHING UPLINK ]' });
+  const l2 = h('span.gate-line.gate-tap', null, 'TAP ANYWHERE TO SYNC', h('b.cur'));
+  const btn = h('button.gate', { type: 'button', 'aria-label': 'Tap anywhere to sync and begin' }, l1, l2);
+  fore.append(btn, h('p.corner.c-bl', { text: 'NO PERMISSIONS REQUESTED' }));
+  if (F.safe) fore.append(h('p.corner.c-br', { text: 'SAFE MODE — SIMULATED' }));
+  root.classList.add('tap');
+  const onTap = (e) => {
+    if (!e.isTrusted || started || S.scene !== 'gate' || !btn.isConnected) return;
+    started = true;
+    // Ordering matters: everything that needs the user gesture runs before any await.
+    // Takeover first, then Audio.init() and the hijack sting back to back. Nothing is awaited.
+    fsPromise = requestFS();
+    sfx('init');
+    sfx('sting', 'hijack');
+    quiet(wakeOn());
+    fsPromise.then((ok) => { if (ok) lockPortrait(); onFSChange(); });
+    initFX();
+    clockTick();
+    setInterval(clockTick, 1000);
+    quiet(runFrom(SCENES.map((s) => s.id)));
+  };
+  btn.addEventListener('click', onTap);
+  btn.focus({ preventScroll: true });
+}
+
+/* --------------------------------------------------------------------- boot */
+let fxStarted = false;
+function startSceneFX() {
+  if (RM) body.classList.add('no-gl');
+  else if (FX.Scene3D.init(D.scene3d, { onLowPower: () => body.classList.add('lowfx') })) body.classList.remove('no-gl');
+}
+function initFX() {
+  if (fxStarted) return;
+  fxStarted = true;
+  FX.Parallax.enable(!RM);
+  FX.Glitch.init(D.glitch);
+  FX.Parallax.setFixed([{ el: D.mid, f: 0.18 }, { el: D.crt, f: -1.6 }]);
+  startSceneFX();
+  FX.Rain.init(D.rain);
+  FX.Chatter.init([$('#chat-l'), $('#chat-r')]);
+  // Keep the decorative telemetry legible with either version of the FX module.
+  const geoStatus = $('#telemetry .trace span')?.lastChild;
+  if (geoStatus?.nodeType === Node.TEXT_NODE) geoStatus.data = geoStatus.data.replace('GEO NULL', 'GEO NO FIX');
+  if (F.perf) FX.perfMeter(D.perf);
+}
+function main() {
+  body.classList.toggle('rm', RM);
+  body.classList.toggle('safe', F.safe);
+  FX.setReducedMotion(RM);
+  FX.Parallax.enable(false);
+  density(0, true);
+  mood('neutral');
+  updateChips();
+  onFSChange();
+  if (F.perf) { D.perf.hidden = false; D.perf.textContent = 'FPS — · GL DRAWS — · DPR —'; }
+  if (F.test) { testCard(); return; }
+  const wide = innerWidth > 900;
+  if (F.present || (wide && !F.play && !F.safe && !F.speed)) { initFX(); presenter(); }
+  else gate();
+}
+main();
