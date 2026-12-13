@@ -43,7 +43,6 @@ h2.rv-line { font-weight:800; letter-spacing:-.01em }
 #choices { background:#111; border-radius:14px; padding:10px; border:1px solid #2a2a2a }
 .ch-meta { font-family:var(--sys); color:var(--dim) }
 .btn { font-family:var(--sys); letter-spacing:.04em; border-radius:10px; background:#1b1b1b; border:1px solid var(--alarm); color:var(--alarm) }
-.btn-refuse { background:#ededed; color:#000; border-color:#ededed }
 #flash, #wipe { background:#fff }
 
 /* ---- panels lose their sci-fi trim */
@@ -148,15 +147,6 @@ body:has(#haunt .hc) #telemetry { display:none }
 .sys-photos__grid i.new { outline:2px solid var(--alarm); outline-offset:-2px }
 .sys-photos__grid img { width:100%; height:100%; object-fit:cover; display:block }
 
-/* ---- motion reactions (haunt.say): a red line that cuts across whatever is on screen */
-.haunt-say {
-  position:absolute; z-index:9; left:0; right:0; top:38%; text-align:center; pointer-events:none;
-  font:800 clamp(24px,7.5vw,40px)/1.1 var(--sys); letter-spacing:-.01em; color:#fff; background:var(--alarm);
-  padding:12px var(--side); opacity:0; transform:scaleY(0)
-}
-.haunt-say.in { animation:say 2.6s steps(1) forwards }
-@keyframes say { 0% { opacity:1; transform:none } 4% { transform:translateX(-6px) } 8% { transform:none } 92% { opacity:1 } 100% { opacity:0 } }
-
 /* ---- ?stats */
 [data-scene="stats"] #stage { display:grid; place-items:center; padding:24px }
 .stats { font-family:var(--sys); color:#fff; display:grid; gap:18px; max-width:420px; width:100% }
@@ -164,3 +154,60 @@ body:has(#haunt .hc) #telemetry { display:none }
 .stats p { display:grid; gap:2px; border-top:1px solid #222; padding-top:14px }
 .stats b { font-size:56px; font-weight:800; line-height:1 }
 .stats span, .stats small { color:var(--dim); font-size:14px }
+
+/* ---- readability: every line the film says sits on solid black, and nothing moves under it */
+.d-near, .d-fore, .scene { transform:none !important; translate:none !important }
+.meaning { background:#000; padding:18px 16px; border-left:3px solid var(--alarm); position:relative; z-index:5 }
+.meaning__line { color:#fff; font-family:var(--sys); font-weight:700 }
+#cue-box { background:rgb(0 0 0 / .82); padding:6px 10px; box-decoration-break:clone; -webkit-box-decoration-break:clone }
+
+/* ---- one button. No way to say no on this screen; the browser's own prompt still can. */
+.ch-row { justify-content:center }
+.btn-allow, #choices .btn-allow {
+  flex:1; min-height:64px; font-size:19px; font-weight:800; letter-spacing:.06em;
+  background:var(--alarm); color:#fff; border:0; box-shadow:0 0 0 0 rgb(255 26 26 / .6); animation:beg 1.4s ease-in-out infinite
+}
+@keyframes beg { 50% { box-shadow:0 0 0 10px rgb(255 26 26 / 0) } }
+
+/* ---- the lens: zoom, night vision, crosshair */
+.hc-lens { position:absolute; inset:0; transition:transform 3.2s cubic-bezier(.4,0,.2,1) }
+.hc-lens.zoom { transform:scale(2.6) }
+.hc-cross { position:absolute; inset:0; pointer-events:none; display:none }
+.hc.rear .hc-cross { display:block; background:
+  linear-gradient(#6f6 0 0) center/1px 46% no-repeat, linear-gradient(#6f6 0 0) center/46% 1px no-repeat,
+  radial-gradient(circle,transparent 58px,rgb(102 255 102 / .7) 59px 60px,transparent 61px) }
+.hc.rear video, .hc.rear .hc-sim { filter:grayscale(1) sepia(1) hue-rotate(62deg) saturate(5) brightness(1.15) contrast(1.5) !important }
+.hc.rear::before { content:""; position:absolute; inset:0; z-index:1; pointer-events:none; background:radial-gradient(ellipse,transparent 45%,rgb(0 20 0 / .85)) }
+.hc.rear .hc-tag b, .hc.rear .hc-box { color:#6f6 }
+.hc.rear .hc-box span { background:#6f6 }
+
+/* ---- nine watchers */
+.hc-grid { position:absolute; inset:0; z-index:2; display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr); gap:2px; background:#000 }
+.hc-grid canvas { width:100%; height:100%; object-fit:cover; filter:grayscale(1) contrast(1.4) brightness(.85) }
+.hc-grid canvas:nth-child(5) { outline:2px solid var(--alarm); outline-offset:-2px }
+
+/* ---- the upload map */
+.hc-map { width:100%; height:auto; display:block; margin-bottom:4px }
+.hc-map .g { stroke:#1d1d1d; stroke-width:.6 }
+.hc-map .home { fill:var(--alarm) }
+.hc-map .arc { fill:none; stroke:var(--alarm); stroke-width:1.2; stroke-dasharray:400; stroke-dashoffset:400; animation:arc .5s ease-out forwards }
+.hc-map .dst { fill:#fff }
+@keyframes arc { to { stroke-dashoffset:0 } }
+.hc-up { top:30% }
+
+/* ---- the case file */
+.hc-id {
+  position:absolute; z-index:3; left:var(--side); right:var(--side); top:calc(var(--top) + 120px); max-width:420px; margin:auto;
+  display:grid; grid-template-columns:38% 1fr; gap:12px; padding:14px; background:#ececec; color:#000;
+  font:600 12px/1.25 var(--sys); box-shadow:0 20px 60px #000; animation:idslam .22s cubic-bezier(.2,.9,.3,1.4) both
+}
+@keyframes idslam { from { transform:scale(1.25) rotate(-3deg); opacity:0 } }
+.hc-id__photo { position:relative; aspect-ratio:3/4; background:#222; overflow:hidden }
+.hc-id__photo img { width:100%; height:100%; object-fit:cover; filter:grayscale(1) contrast(1.3) }
+.hc-id__scan { position:absolute; left:0; right:0; height:2px; background:var(--alarm); animation:scanid 1.1s linear infinite }
+@keyframes scanid { from { top:0 } to { top:100% } }
+.hc-id dl { display:grid; grid-template-columns:auto 1fr; gap:4px 8px; align-content:start }
+.hc-id dt { color:#777; font-weight:700; letter-spacing:.06em; font-size:10px }
+.hc-id dd { overflow-wrap:anywhere }
+.hc-id__stamp { position:absolute; right:12px; bottom:10px; color:var(--alarm); border:3px solid; padding:2px 8px; font:900 20px/1 var(--sys); letter-spacing:.12em; transform:rotate(-9deg); animation:stamp .18s .35s both }
+@media (prefers-reduced-motion: reduce) { .hc-lens { transition:none } .btn-allow { animation:none } }

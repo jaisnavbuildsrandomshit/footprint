@@ -633,6 +633,57 @@ function hookPage() {
   w.addEventListener('pageshow', onPageShow);
 }
 
+// ---------- heartbeat ----------
+
+const BEAT_EVERY = 50;      // heartbeat scheduler interval, ms
+const BEAT_AHEAD = 0.2;     // how far it books into the future, seconds
+let beat = null;            // running heartbeat, see startBeat()
+
+function thump(t, peak) {
+  const osc = oscNode('sine', 55);
+  osc.frequency.setValueAtTime(55, t);
+  osc.frequency.exponentialRampToValueAtTime(38, t + 0.09);
+  shot(osc, [hit(osc, beat.lp, t, 0.09, peak, 0.006)], t, t + 0.11);
+  const body = oscNode('triangle', 55);
+  body.frequency.setValueAtTime(55, t);
+  body.frequency.exponentialRampToValueAtTime(38, t + 0.09);
+  shot(body, [hit(body, beat.lp, t, 0.09, peak * 0.4, 0.006)], t, t + 0.11);
+}
+
+function beatTick() {
+  safe(() => {
+    if (!beat) return;
+    if (ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const period = 60 / beat.bpm;
+    if (beat.next < now) beat.next = now + 0.02; // never replay a backlog
+    while (beat.next < now + BEAT_AHEAD) {
+      thump(beat.next, 1);          // lub
+      thump(beat.next + 0.18, 0.7); // dub
+      beat.next += period;
+    }
+  });
+}
+
+function startBeat(bpm) {
+  const out = gainNode(0, nodes.master);
+  const lp = filterNode('lowpass', 140, 0.7);
+  lp.connect(out);
+  ramp(out.gain, 0.5, 0.02);
+  beat = { out, lp, bpm, next: ctx.currentTime + 0.05, timer: setInterval(beatTick, BEAT_EVERY) };
+  beatTick();
+}
+
+function stopBeat(tc = 0.03) {
+  const old = beat;
+  if (!old) return;
+  beat = null;
+  clearInterval(old.timer);
+  safe(() => ramp(old.out.gain, 0, tc));
+  // Already-booked thumps end on their own and disconnect themselves.
+  setTimeout(() => safe(() => { old.lp.disconnect(); old.out.disconnect(); }), 600);
+}
+
 export const Audio = {
   get ready() {
     return Boolean(ctx && nodes && ctx.state === 'running');
@@ -794,12 +845,63 @@ export const Audio = {
     });
   },
 
+  // Broken-TV static: a signal cutting in. Loud, crackly, hard cut.
+  static(dur = 0.35, level = 1) {
+    if (!canPlay()) return;
+    safe(() => {
+      const d = clamp(num(dur, 0.35), 0.05, 2.5);
+      const l = clamp(num(level, 1), 0, 2);
+      if (!l) return;
+      const group = voiceGroup('static');
+      const t = ctx.currentTime;
+      const end = t + d;
+      const src = ctx.createBufferSource();
+      src.buffer = nodes.noise;
+      src.loop = true;
+      const bp = filterNode('bandpass', 2500, 1.4);
+      const amp = ctx.createGain();
+      const peak = 0.45 * l;
+      amp.gain.setValueAtTime(0, t);
+      amp.gain.linearRampToValueAtTime(peak, t + 0.004);
+      // Crackle: a new level every 15-30ms.
+      for (let at = t + 0.004 + 0.015; at < end - 0.005; at += 0.015 + Math.random() * 0.015) {
+        amp.gain.setValueAtTime(peak * (0.3 + Math.random() * 0.7), at);
+      }
+      amp.gain.setValueAtTime(0, end); // hard cut
+      // The band jumps between ~800Hz and ~6kHz a few times.
+      const jumps = 3 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < jumps; i++) {
+        const at = t + (d * i) / jumps;
+        bp.frequency.setValueAtTime(800 * Math.pow(7.5, Math.random()), at);
+      }
+      src.connect(bp);
+      bp.connect(amp);
+      amp.connect(group.out);
+      launch(group, src, t, end + 0.01, [bp, amp]);
+    });
+  },
+
+  // Low lub-dub in the chest. on=false stops it; repeat calls just retime it.
+  heartbeat(on, bpm = 62) {
+    if (!on) {
+      safe(() => stopBeat(0.06));
+      return;
+    }
+    if (!ctx || !nodes) return;
+    safe(() => {
+      const b = clamp(num(bpm, 62), 40, 160);
+      if (beat) beat.bpm = b;
+      else startBeat(b);
+    });
+  },
+
   // Everything off, score and scheduler included. section() starts it again.
   stopAll() {
     ducked = false;
     holeUntil = 0;
     sectionName = null;
     stopClock();
+    safe(() => stopBeat(0.008));
     if (!ctx || !nodes) return;
     for (const group of [...live]) cut(group, 0.008);
     safe(() => stopBed(0.008));

@@ -1,35 +1,11 @@
 // scenes.js — the script and the scene choreography for THE FOOTPRINT.
 // The text is the only narrator (spec §3). Scenes receive a kit `k` from engine.js and never
-// touch permission APIs directly: k.offer() owns the ALLOW/REFUSE shell and the requests.
+// touch permission APIs directly: k.offer() owns the ALLOW shell and the requests.
 
 import { wasCounted, wasRemembered } from './count.js';
 import { confession, mark } from './haunt.js';
+import { setCard, clear as clearCard } from './nowplaying.js';
 import { whisper, stopWhisper } from './whisper.js';
-import { watchMotion } from './motion.js';
-
-// What it says when it feels the phone move. Reads orientation locally; nothing kept.
-const MOTION_LINES = {
-  shake: ['Stop shaking.', 'Your hands are shaking.'],
-  tilt: ['You just tilted me.', 'Do not turn me away.'],
-  flat: ['Putting me down will not help.'],
-  pickup: ['There you are again.'],
-};
-function startMotion(k) {
-  k.quiet(k.motionAsk().then((state) => {
-    if (state !== 'granted' || !k.alive()) return;
-    let last = 0;
-    k.haunt.setMotion(watchMotion((name, detail) => {
-      const now = performance.now();
-      if (now - last < 5000) return;              // one interruption at a time
-      let line;
-      if (name === 'hand') line = detail?.side === 'left' ? 'Left hand.' : 'Right hand.';
-      else line = MOTION_LINES[name]?.[Math.floor(Math.random() * MOTION_LINES[name].length)];
-      if (!line) return;
-      last = now;
-      k.haunt.say(line);
-    }));
-  }));
-}
 const spokenTime = () => {
   const d = new Date(), h = d.getHours() % 12 || 12, m = d.getMinutes();
   return `${h} ${m === 0 ? "o'clock" : m < 10 ? `oh ${m}` : m}`;
@@ -71,6 +47,11 @@ export const SCRIPT = {
   'cam.hold': 'Hold still.',
   'cam.sent': 'Got it.',
   'cam.photos': 'It is in your photos now.',
+  'cam.grid': 'Nine of us are looking at you.',
+  'cam.id': 'Now I know who you are.',
+  'cam.flip.3': 'Still you.',
+  'cam.flip.4': 'I can switch whenever I want.',
+  'cam.flip.5': 'Look behind you.',
   'cam.flip.1': 'Now the other one.',
   'cam.flip.2': 'Who is that next to you.',
   'cam.deny': 'You kept the camera closed.',
@@ -162,7 +143,7 @@ function rings(k, n = 3) {
   return r;
 }
 function ringTimer(k) {
-  return k.h('div.ring-t', { html: SVG.ring }, k.h('span.num', { text: '10' }), k.h('span.rl', { text: 'AUTO-REFUSE' }));
+  return k.h('div.ring-t', { html: SVG.ring }, k.h('span.num', { text: '10' }), k.h('span.rl', { text: 'TIME LEFT' }));
 }
 function shell(k, { n, label, kind, q }) {
   const m = k.mount('ask', { cls: `ask-${kind}` });
@@ -312,7 +293,6 @@ async function open(k) {
   k.burst(2, 80);
   let previous = [];
   k.quiet(k.priorGrants().then((grants) => { previous = grants; }));
-  startMotion(k);
 
   const cv = k.h('canvas.fp-print', { 'aria-hidden': 'true' });
   const board = k.h('div.fp-rows');
@@ -406,7 +386,7 @@ async function open(k) {
   k.sfx('drone', false);
   // In the silence, the phone whispers to them in its own voice. On-device voices only.
   const said = k.F.speed ? Promise.resolve(false)
-    : whisper(`${k.model() || 'this phone'}. It is ${spokenTime()}. I can see you.`);
+    : whisper(`${k.spokenModel() || 'this phone'}. It is ${spokenTime()}. I can see you.`);
   await Promise.all([k.wait(2200), Promise.race([said, k.wait(5200)])]);
   // FICTION: three fake OS notifications slide down from the top edge.
   for (let i = 0; i < FAKE_NOTIFS.length; i++) {
@@ -608,23 +588,13 @@ async function geo(k) {
   v.remove();
   k.still(false);
 
-  // The picture, which the page made up, around the place it was told.
+  // Straight to the venue register: no map. The place was told, not measured.
   await k.cut('hard');
   k.hud('on');
-  k.mood('neutral');
+  k.mood('alarm');
   k.collapse(0);
-  k.rain(true);
-  k.density(0.6);
+  k.density(0.4);
   k.sfx('drone', true, 0.6);
-  const { map, draw, stop } = positionMap(k);
-  map.dataset.depth = '1';
-  s.root.classList.add('has-map');
-  s.vis.append(map);
-  draw();
-  await k.cue('geo.map.1');
-  stop();
-  map.remove();
-  s.root.classList.remove('has-map');
   const block = venueBlock(k);
   s.vis.append(block);
   k.sfx('pop');
@@ -717,18 +687,24 @@ async function cam(k) {
 
   allowBeat(k, s, 'cam', 'CAMERA LIVE', 'FOOTPRINT +28%');
   const H = k.haunt;
+  H.barRed(true);                                // the browser's own top bar goes red
+  k.sfx('heartbeat', true, 68);
+  setCard({ title: 'Watching you' });            // iPhone lock screen, if they lock it now
   // ---- 1. Your face, the whole screen. No frame around it, nothing between you and it.
   s.root.classList.add('live', 'fullcam');
   const sim = k.h('canvas.hc-sim');
   const snap = k.h('canvas.hc-snap', { hidden: true });
+  const lens = k.h('div.hc-lens', null, video, sim, snap);
   const boxLabel = k.h('span', { text: 'SUBJECT 01' });
   const box = k.h('div.hc-box', { hidden: true }, k.h('i'), k.h('i'), k.h('i'), k.h('i'), boxLabel);
   const tag = k.h('div.hc-tag', null, k.h('b', { text: '● LIVE' }), k.h('span', { text: ' FRONT CAMERA' }));
   const ts = k.h('div.hc-ts.mono-num');
   const up = k.h('div.hc-up', { hidden: true });
-  const cam = k.h('div.hc', null, video, sim, snap, box, tag, ts, up);
+  const cross = k.h('i.hc-cross');
+  const cam = k.h('div.hc', null, lens, cross, box, tag, ts, up);
   H.surface().append(cam);
-  let mirrored = true, released = false, tracking = true, flipping = false;
+  let facing = 'user', released = false, tracking = true, flipping = false;
+  const mirrored = () => facing === 'user';
   const finder = H.skinFinder();
   let live = r.stream, feed = null;
   if (live) {
@@ -741,116 +717,196 @@ async function cam(k) {
     feed = k.fx.simFeed(sim);
   }
   const p2 = (n) => String(n).padStart(2, '0');
+  const hhmm = () => { const d = new Date(); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
   const t0 = performance.now();
   let match = 12, cur = null;
   const tick = setInterval(() => {
     const d8 = new Date();
     ts.textContent = `${p2(d8.getHours())}:${p2(d8.getMinutes())}:${p2(d8.getSeconds())} · ${((performance.now() - t0) / 1000).toFixed(1)}s${r.simulated ? ' · SIMULATED' : ''}`;
     if (!tracking) return;
-    const found = live ? finder.find(video) : null;
+    const found = live && !flipping ? finder.find(video) : null;
+    if (facing !== 'user') {
+      // Rear camera: only box what is really there. Somebody next to them, or nothing.
+      if (!found) { box.hidden = true; cur = null; return; }
+      boxLabel.textContent = 'SUBJECT 02 · UNKNOWN';
+    }
     const t = performance.now() / 900;
     const target = found || { x: 0.3 + Math.sin(t) * 0.04, y: 0.24 + Math.cos(t * 1.3) * 0.03, w: 0.4, h: 0.5 };
     cur = cur ? { x: cur.x + (target.x - cur.x) * 0.45, y: cur.y + (target.y - cur.y) * 0.45, w: cur.w + (target.w - cur.w) * 0.3, h: cur.h + (target.h - cur.h) * 0.3 } : target;
-    const R = coverRect(cam, video.videoWidth, video.videoHeight, cur, mirrored && !!live);
+    const R = coverRect(cam, video.videoWidth, video.videoHeight, cur, mirrored() && !!live);
     box.style.cssText = `left:${R.x}px;top:${R.y}px;width:${R.w}px;height:${R.h}px`;
     box.hidden = false;
-    match = Math.min(97, match + Math.random() * 3.2);
-    boxLabel.textContent = `SUBJECT 01 · MATCHING ${match.toFixed(0)}%`;
+    if (facing === 'user') {
+      match = Math.min(97, match + Math.random() * 3.2);
+      boxLabel.textContent = match < 90 ? `SUBJECT 01 · MATCHING ${match.toFixed(0)}%` : `SUBJECT 01 · ${k.venue.short} · ${hhmm()}`;
+    }
   }, 110);
+  let grid = null, map = null, stopTorch = () => {};
   k.live.stops.add(() => {
     released = true;
     clearInterval(tick);
     feed?.stop();
     finder.drop();
+    grid?.stop();
+    map?.stop();
+    stopTorch();
     for (const c of [sim, snap]) { c.width = c.height = 0; }   // the picture is gone, not hidden
     s.root.classList.remove('live');
   });
+  const source = () => (live ? video : sim);
 
   await k.cue('cam.allow', { instant: true });
   if (!released) await k.cue('cam.face', { instant: true });
-  if (!released) await k.cue('cam.human.1', { instant: true });
-  if (!released) await k.cue('cam.hold', { instant: true, duck: false });
 
-  // ---- 2. The shutter. A still of you, and a bar that says it is leaving. FAKE: it is not.
+  // ---- 2. Nine of them. The same face, each a little late.
   if (!released) {
-    snap.hidden = false;                         // visible first: a hidden canvas measures 0×0
-    snapshot(snap, live ? video : sim, mirrored && !!live);
+    grid = H.faceGrid(source(), !!live);
+    cam.append(grid.el);
+    k.sfx('static', 0.25, 0.7);
+    await k.cue('cam.grid', { instant: true });
+    if (!released) await k.wait(600);
+    grid.stop(); grid = null;
+  }
+
+  // ---- 3. Hold still. The lens crawls in on the face.
+  if (!released) {
+    k.sfx('heartbeat', true, 92);
+    const B = box.getBoundingClientRect(), L = cam.getBoundingClientRect();
+    const ox = B.width ? ((B.left + B.width / 2 - L.left) / L.width) * 100 : 50;
+    const oy = B.height ? ((B.top + B.height / 2 - L.top) / L.height) * 100 : 40;
+    lens.style.transformOrigin = `${ox}% ${oy}%`;
     tracking = false;
-    box.classList.add('locked');
-    boxLabel.textContent = 'SUBJECT 01 · CAPTURED';
-    k.sfx('stopAll');
-    k.quiet(k.cut('white'));
-    H.vibrate([30, 40, 30]);
+    box.hidden = true;
+    lens.classList.add('zoom');
+    await k.cue('cam.hold', { instant: true, duck: false });
+    if (!released) await k.wait(1800);
+  }
+
+  // ---- 4. Burst: ten pictures in two seconds. FAKE: none of them is saved.
+  if (!released) {
+    mark('burst');
+    snap.hidden = false;                         // visible first: a hidden canvas measures 0×0
+    lens.classList.remove('zoom');
+    for (let i = 0; i < 10 && !released; i++) {
+      snapshot(snap, source(), mirrored() && !!live);
+      tag.replaceChildren(k.h('b', { text: '■' }), k.h('span', { text: ` IMG_${String(417 + i).padStart(4, '0')}.JPG` }));
+      k.quiet(k.cut('white'));
+      k.sfx('noise', 0.05, 0.9);
+      H.vibrate(18);
+      await k.wait(k.F.speed ? 5 : 190);
+    }
     k.burst(3, 140);
-    tag.firstChild.textContent = '■ IMG_0417.JPG';
+  }
+
+  // ---- 5. It leaves. A bar, then twelve cities. FAKE: nothing moves. Confessed at the end.
+  if (!released) {
     const bar = k.h('i.hc-bar');
     const pct = k.h('b.mono-num', { text: '0%' });
-    up.append(k.h('span', { text: 'UPLOADING → 45.■■■.■■.12' }), k.h('div.hc-track', null, bar), pct);
+    const where = k.h('span', { text: 'UPLOADING 10 PHOTOS' });
+    up.replaceChildren(where, k.h('div.hc-track', null, bar), pct);
     up.hidden = false;
     mark('upload');
     k.mood('alarm');
-    let v = 0;
-    await new Promise((done) => {
-      const iv = setInterval(() => {
-        if (released) { clearInterval(iv); done(); return; }
-        v = Math.min(100, v + 2 + Math.random() * 7);
-        bar.style.transform = `scaleX(${v / 100})`;
-        pct.textContent = `${v.toFixed(0)}%`;
-        if (v >= 100) { clearInterval(iv); done(); }
-      }, k.F.speed ? 10 : 140);
-      k.live.stops.add(() => clearInterval(iv));
+    map = H.uploadMap(k.venue, (city, n, of) => {
+      where.textContent = `SENDING → ${city.toUpperCase()}`;
+      const v = Math.round((n / of) * 100);
+      bar.style.transform = `scaleX(${v / 100})`;
+      pct.textContent = `${v}%`;
     });
+    up.prepend(map.el);
+    await k.wait(k.F.speed ? 50 : 3100);
     if (!released) {
-      H.banner('Uploads', '1 photo sent', { kind: 'upload' });
-      up.firstChild.textContent = 'SENT';
+      where.textContent = 'SENT · 12 SERVERS';
+      H.banner('Uploads', '10 photos sent', { kind: 'upload' });
       await k.cue('cam.sent', { instant: true });
     }
-    // Their face in a fake Recents grid. FAKE: the gallery was never touched. Confessed at the end.
-    if (!released) {
-      let url = '';
-      try { if (snap.width && snap.height) url = snap.toDataURL('image/jpeg', 0.7); } catch { /* tainted or empty */ }
-      const d8 = new Date();
-      const grid = k.haunt.photosGrid(url, `Today ${String(d8.getHours()).padStart(2, '0')}:${String(d8.getMinutes()).padStart(2, '0')}`);
-      up.hidden = true;
-      k.live.stops.add(() => { grid.querySelector('img')?.removeAttribute('src'); url = ''; });
-      await k.cue('cam.photos', { instant: true });
-      if (!released) await k.wait(900);
-      grid.remove();
-      url = '';
-    }
+    map?.stop(); map = null;
+    up.hidden = true;
   }
 
-  // ---- 3. The other camera, without asking. Most phones need no new prompt for this.
-  if (!released && live) {
-    flipping = true;
-    snap.hidden = false;
-    live.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
-    const f = await k.flip().catch(() => ({ ok: false }));
-    if (!released && f?.ok && f.stream) {
-      live = f.stream;
-      mirrored = false;
-      video.srcObject = live;
-      k.quiet(video.play().catch(() => {}));
-      snap.hidden = true;
-      up.hidden = true;
-      box.hidden = true;
-      cam.classList.add('rear');
-      tag.replaceChildren(k.h('b', { text: '● LIVE' }), k.h('span', { text: ' REAR CAMERA' }));
-      H.tear(260);
-      k.live.stops.add(H.torchFlicker(live.getVideoTracks()[0], 3200));   // Android only
-      await k.cue('cam.flip.1', { instant: true });
-      if (!released) await k.cue('cam.flip.2', { instant: true });
-      if (!released) await k.wait(1400);
+  // ---- 6. Their face in a fake Recents grid. FAKE: the gallery was never touched.
+  let face = '';
+  try { if (snap.width && snap.height) face = snap.toDataURL('image/jpeg', 0.7); } catch { /* empty */ }
+  if (!released) {
+    const pg = H.photosGrid(face, `Today ${hhmm()}`);
+    k.live.stops.add(() => pg.remove());
+    await k.cue('cam.photos', { instant: true });
+    pg.remove();
+  }
+
+  // ---- 7. The case file. Everything on it is real except the stamp.
+  if (!released) {
+    const card = H.idCard({ photo: face, model: k.model(), os: k.os(), place: k.venue.name, campus: k.venue.campus, when: `${new Date().toLocaleDateString('en-GB')} · ${hhmm()}` });
+    cam.append(card);
+    k.live.stops.add(() => card.remove());
+    k.sfx('sting', 'alarm');
+    H.vibrate([60, 40, 60]);
+    await k.cue('cam.id', { instant: true });
+    if (!released) await k.wait(900);
+    card.remove();
+  }
+  face = '';
+  snap.hidden = true;
+  tracking = true;
+
+  // ---- 8. The cameras switch by themselves. Faster each time.
+  const retag = () => tag.replaceChildren(k.h('b', { text: '● LIVE' }),
+    k.h('span', { text: `${facing === 'user' ? ' FRONT' : ' REAR'} CAMERA${facing === 'user' ? '' : ' · NIGHT'}${r.simulated ? ' · SIMULATED' : ''}` }));
+  let flips = 0;
+  const switchTo = async (to) => {
+    if (released) return false;
+    flips++;
+    k.sfx('static', 0.18 + Math.min(flips, 6) * 0.03, 1);
+    H.vibrate(Array.from({ length: Math.min(flips, 6) * 2 - 1 }, () => 40));   // more ticks each time
+    H.tear(200);
+    if (r.simulated || !live) {
+      facing = to; cam.classList.toggle('rear', to !== 'user'); retag(); return true;
     }
-  } else if (!released && r.simulated) {
-    snap.hidden = true; up.hidden = true; box.hidden = true;
-    cam.classList.add('rear');
-    tag.replaceChildren(k.h('b', { text: '● LIVE' }), k.h('span', { text: ' REAR CAMERA · SIMULATED' }));
+    flipping = true;
+    live.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } });
+    const f = await k.flip(to).catch(() => ({ ok: false }));
+    if (released) return false;
+    if (!f?.ok || !f.stream) {
+      // No such camera (a laptop): put the front one back and stop flipping.
+      if (to !== 'user') {
+        const back = await k.flip('user').catch(() => ({ ok: false }));
+        if (!released && back?.ok && back.stream) { live = back.stream; video.srcObject = live; k.quiet(video.play().catch(() => {})); }
+      }
+      flipping = false;
+      return false;
+    }
+    live = f.stream;
+    facing = to;
+    video.srcObject = live;
+    k.quiet(video.play().catch(() => {}));
+    cam.classList.toggle('rear', to !== 'user');
+    cur = null;
+    box.hidden = true;
+    retag();
+    flipping = false;
+    return true;
+  };
+  if (!released && await switchTo('environment')) {
+    setCard({ title: 'Watching the room' });
     await k.cue('cam.flip.1', { instant: true });
     if (!released) await k.cue('cam.flip.2', { instant: true });
+    if (await switchTo('user')) await k.cue('cam.flip.3', { instant: true });
+    for (const [to, ms] of [['environment', 650], ['user', 420], ['environment', 260], ['user', 160]]) {
+      if (!(await switchTo(to))) break;
+      await k.wait(k.F.speed ? 5 : ms);
+    }
+    // The last switch stays on the back camera. On Android the torch spells it out, then stays lit.
+    if (await switchTo('environment')) {
+      stopTorch = H.torchMorse(live?.getVideoTracks()[0]);
+      k.sfx('heartbeat', true, 120);
+      await k.cue('cam.flip.4', { instant: true });
+      if (!released) await k.cue('cam.flip.5', { instant: true, duck: false });
+      if (!released) await k.wait(k.F.speed ? 50 : 2600);
+    }
   }
 
-  // ---- 4. Let go. Everything stops here, and the screen says so.
+  // ---- 9. Let go. Everything stops here, and the screen says so.
+  k.sfx('heartbeat', false);
   k.release();
   H.clearSurface();
   s.root.classList.remove('fullcam');
@@ -866,128 +922,6 @@ async function cam(k) {
   await k.wait(2400);
   releasedCard.hidden = true;
   await meaning(k, s.fore, 'cam.mean.1', 'cam.mean.2');
-}
-
-function microphoneProof(k, s, r, sp, label, disc) {
-  const panel = proofPanel(k, 'mic', r.simulated ? 'SIGNAL · SAFE MODE' : 'LIVE SIGNAL');
-  panel.dataset.depth = '1';
-  const track = r.stream?.getAudioTracks()[0];
-  const value = trackInfo(track);
-  panel.append(proofRow(k, 'SAMPLE RATE', formatted(value('sampleRate'), 0, ' Hz')),
-    proofRow(k, 'CHANNELS', value('channelCount')), proofRow(k, 'DEVICE', shortHash(k, value('deviceId')), true));
-  const scope = k.h('canvas.scope', { width: 300, height: 60, 'aria-hidden': 'true' });
-  const graph = scope.getContext('2d');
-  function readout(key, initial) {
-    const number = k.h('span.readout__value.mono-num', { text: initial });
-    panel.append(k.h('div.readout', null, k.h('span', { text: key }), ' ', number));
-    return number;
-  }
-  panel.append(scope);
-  const peak = readout('PEAK', '—'), rms = readout('RMS', '—');
-  const meters = ['LOW', 'MID', 'HIGH'].map((name) => {
-    const bar = k.h('i.meter__bar', { style: '--v:0;transform:scaleX(0)' });
-    panel.append(k.h('div.meter', null, k.h('span.meter__label', { text: name }), bar));
-    return bar;
-  });
-  const vad = k.h('p.vad', { text: 'VOICE ACTIVITY · THRESHOLD' });
-  panel.append(vad);
-  const events = readout('EVENTS', '—');
-  const captured = readout('CAPTURED', r.stream ? '0.00 s' : '—');
-  const discarded = k.h('b.discard', { text: 'DISCARDED', hidden: true });
-  panel.append(discarded);
-  s.vis.append(panel);
-
-  let analyser, source, bins, waveform, timer, interval, stopped = false;
-  k.live.stops.add(() => {
-    stopped = true;
-    clearInterval(interval);
-    clearTimeout(timer);
-    try { source?.disconnect(); analyser?.disconnect(); } catch { /* already disconnected */ }
-    bins?.fill(0);
-    waveform?.fill(0);
-    graph?.clearRect(0, 0, scope.width, scope.height);
-    sp.drain();
-    peak.textContent = rms.textContent = events.textContent = '—';
-    for (const bar of meters) { bar.style.setProperty('--v', '0'); bar.style.transform = 'scaleX(0)'; }
-    vad.classList.remove('vad--active');
-    captured.textContent = r.stream ? '0.00 s' : '—';
-    discarded.hidden = false;
-    label.textContent = 'MICROPHONE RELEASED';
-    panel.querySelector('.panel__head').textContent = 'SIGNAL DISCARDED';
-    disc.hidden = true;
-    s.root.classList.remove('live');
-  });
-  label.textContent = r.stream ? 'INPUT: THIS ROOM — LIVE' : 'SIMULATED INPUT — SAFE MODE';
-  disc.textContent = r.stream ? 'LEVELS ONLY · SOUND ACTIVITY IS NOT SPEECH RECOGNITION' : 'SAFE MODE · NO LIVE AUDIO';
-  disc.hidden = false;
-  if (r.stream && r.actx) {
-    try {
-      source = r.actx.createMediaStreamSource(r.stream);
-      analyser = r.actx.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.5;
-      source.connect(analyser);                         // no playback connection
-      waveform = new Float32Array(analyser.fftSize);
-      bins = new Uint8Array(analyser.frequencyBinCount);
-      sp.feed(() => bins);
-    } catch { analyser = null; }
-  }
-  if (r.stream && !analyser) label.textContent = 'INPUT: THIS ROOM — LEVELS UNAVAILABLE';
-  if (r.simulated) {
-    const fake = new Uint8Array(128);
-    sp.feed(() => {
-      const phase = performance.now() / 280;
-      for (let i = 0; i < 64; i++) fake[i] = Math.max(0, (120 + 100 * Math.sin(phase + i * 0.33)) * (1 - i / 64));
-      return fake;
-    });
-  }
-  const startedAt = r.openedAt ?? performance.now();
-  let count = 0, active = false, quietSamples = 0;
-  const db = (v) => v > 0 ? (20 * Math.log10(v)).toFixed(1) : '−∞';
-  function sample() {
-    if (r.stream) captured.textContent = `${((performance.now() - startedAt) / 1000).toFixed(2)} s`;
-    if (!analyser || r.actx.state !== 'running') return;
-    analyser.getFloatTimeDomainData(waveform);
-    analyser.getByteFrequencyData(bins);
-    let max = 0, energy = 0;
-    for (const v of waveform) { max = Math.max(max, Math.abs(v)); energy += v * v; }
-    const average = Math.sqrt(energy / waveform.length);
-    peak.textContent = `${db(max)} dBFS`;
-    rms.textContent = `${db(average)} dB`;
-    if (!active && average >= 10 ** (-42 / 20)) {
-      active = true;
-      count++;
-    }
-    quietSamples = average < 10 ** (-48 / 20) ? quietSamples + 1 : 0;
-    if (quietSamples >= 2) active = false;
-    vad.classList.toggle('vad--active', active);
-    events.textContent = String(count);
-
-    const hzPerBin = r.actx.sampleRate / analyser.fftSize;
-    const edge = [1, Math.ceil(250 / hzPerBin), Math.ceil(2500 / hzPerBin), bins.length];
-    meters.forEach((bar, i) => {
-      const start = Math.min(bins.length, edge[i]), end = Math.min(bins.length, edge[i + 1]);
-      let sum = 0;
-      for (let j = start; j < end; j++) sum += bins[j];
-      const level = end > start ? sum / ((end - start) * 255) : 0;
-      bar.style.setProperty('--v', level);
-      bar.style.transform = `scaleX(${level})`;
-    });
-    if (!graph) return;
-    graph.clearRect(0, 0, scope.width, scope.height);
-    graph.strokeStyle = `rgb(${accRGB()})`;
-    graph.beginPath();
-    for (let x = 0; x < scope.width; x++) {
-      const sampleY = waveform[Math.floor(x * waveform.length / scope.width)];
-      graph.lineTo(x, (1 - sampleY) * scope.height / 2);
-    }
-    graph.stroke();
-  }
-  track?.addEventListener('ended', () => { if (!stopped) k.release({ keepMicSilent: true }); }, { once: true });
-  sample();
-  interval = setInterval(sample, 100);
-  // The scene zeroes the counter on "Watch." This is only the backstop: never longer than 30s.
-  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 30000 - (performance.now() - startedAt)));
 }
 
 // Delay line: microphone -> 3 s DelayNode -> speaker. The browser's echo cancellation is on
@@ -1033,6 +967,8 @@ async function mic(k) {
     microphoneProof(k, s, r, sp, label, disc);
     const H = k.haunt;
     // The phone starts to behave like it belongs to someone else. All fiction; see haunt.js.
+    H.barRed(true);
+    setCard({ title: 'Listening to this room' });   // iPhone lock screen; cleared at the reveal
     H.heartbeat(true);
     H.recPill(true);
     H.drain(true);
@@ -1188,8 +1124,8 @@ async function reveal(k) {
   // Hard cut to near-black. Everything goes quiet. Cyan returns regardless of score.
   k.black(false);
   k.release();
-  k.haunt.endMotion();
   stopWhisper();
+  clearCard();
   const { fore } = k.mount('reveal', { parallax: false });
   k.mood('reveal');
   k.density(0, true);

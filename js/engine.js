@@ -15,8 +15,7 @@ import { Audio } from './audio.js';
 import { countVisit, wasCounted, stats } from './count.js';
 import * as Haunt from './haunt.js';
 import { prime as primeWhisper, stopWhisper } from './whisper.js';
-import { requestMotion } from './motion.js';
-let motionAsk = Promise.resolve('unsupported');
+import * as NowPlaying from './nowplaying.js';
 
 /* ------------------------------------------------------------------ env */
 const Q = new URLSearchParams(location.search);
@@ -86,7 +85,7 @@ const D = {
   app: $('#app'), stage: $('#stage'), far: $('#far'), mid: $('#mid'), crt: $('#crt'),
   scene3d: $('#fx-scene'), rain: $('#fx-rain'), glitch: $('#glitch'),
   cue: $('#cue'), cueBox: $('#cue-box'), choices: $('#choices'), chMeta: $('#ch-meta'),
-  allow: $('#btn-allow'), refuse: $('#btn-refuse'), notifs: $('#notifs'), toasts: $('#toasts'),
+  allow: $('#btn-allow'), notifs: $('#notifs'), toasts: $('#toasts'),
   flash: $('#flash'), wipe: $('#wipe'), perf: $('#perf'),
   clock: $('#sb-clock'), bat: $('#sb-bat'), foot: $('#chip-foot'), declined: $('#chip-trust'),
   mute: $('#btn-mute'), skip: $('#btn-skip'), fs: $('#btn-fs'),
@@ -200,7 +199,7 @@ function hud(mode) { body.dataset.hud = mode; }
 // The render level is corruptLevel(): 0 grants -> 0, 1 grant -> 2, 2 grants -> 3.
 //   level 2 -> L1 chromate (CSS) + L2 glyph hold/flicker (JS) + L3 jitter ±1px (CSS) + L4 ▓ ░ █ ┼ (JS)
 //   level 3 -> adds L5 baseline drop / uneven tracking (static) + L6 masked 3px slices (JS + CSS)
-// *.deny and rev.* cues force level 0. The ALLOW/REFUSE buttons live outside this and never corrupt.
+// *.deny and rev.* cues force level 0. The ALLOW button lives outside this and never corrupt.
 const readTime = (text) => Math.max(2200, text.length * 55);
 const holdText = (text) => guard(sleepRaw(readTime(text)));
 const SUBS = ['▓', '░', '█', '┼'];
@@ -585,11 +584,11 @@ const Perm = {
     }
     return Promise.resolve({ ok: false, reason: 'unsupported' });
   },
-  // Only after a camera grant. The caller stops the front camera first (most phones cannot
+  // Only after a camera grant. The caller stops the current camera first (most phones cannot
   // hold both). A laptop has no rear camera: OverconstrainedError, and the scene skips the beat.
-  flip() {
+  flip(facing = 'environment') {
     if (F.safe) return simulate();
-    return mediaRequest({ video: { facingMode: { exact: 'environment' } } });
+    return mediaRequest({ video: { facingMode: facing === 'user' ? 'user' : { exact: 'environment' } } });
   },
 };
 function analysisContext() {
@@ -681,16 +680,10 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
         if (pending) finish(r?.ok ? { choice: 'allow', ...r } : { choice: 'deny', reason: r?.reason || 'unavailable' });
       }, () => { if (pending) finish({ choice: 'deny', reason: 'unavailable' }); });
     },
-    refuseTap() {
-      if ((hold && !counting) || (decided && !pending)) return;
-      const interrupted = pending;
-      finish({ choice: 'deny', reason: 'button' });
-      if (interrupted) release({ keepMicSilent: kind === 'mic' });
-    },
     countdown() {
       if (decided || counting) return;
       counting = true;
-      D.allow.disabled = D.refuse.disabled = false;
+      D.allow.disabled = false;
       D.chMeta.textContent = prompt;
       if (ring) ring.classList.add('run');
       resetClock();
@@ -711,7 +704,7 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
   };
   current = api;
   D.chMeta.textContent = hold ? 'DECISION OPENS AFTER THE TEXT' : prompt;
-  D.allow.disabled = D.refuse.disabled = hold;
+  D.allow.disabled = hold;
   D.choices.hidden = false;
   body.classList.add('has-choices');
   paint();
@@ -719,7 +712,6 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
   return api;
 }
 D.allow.addEventListener('click', (e) => { if (e.isTrusted) current?.allowTap(); });
-D.refuse.addEventListener('click', (e) => { if (e.isTrusted) current?.refuseTap(); });
 
 /* ----------------------------------------------------------- fingerprint */
 // Everything here is readable by any web page without asking. Read locally, shown, never sent.
@@ -787,7 +779,38 @@ async function readBattery() {
 }
 function modelFromUA() {
   const android = UA.match(/Android [^;)]+;\s*([^;)]+?)(?:\s+Build\/[^;)]+)?[;)]/i)?.[1].trim();
-  return android && android !== 'K' ? android : UA.match(/\b(iPhone|iPad|iPod)\b/)?.[0];
+  if (android && android !== 'K') return android;
+  const apple = UA.match(/\b(iPhone|iPad|iPod)\b/)?.[0];
+  return apple === 'iPhone' ? iphoneModel() || apple : apple;
+}
+// Safari never names the model. The screen does: each iPhone generation has its own size in CSS
+// pixels and pixel density, so this narrows it to one model or the few that share a screen.
+// Display Zoom shrinks the reported size, so a zoomed phone reads as a smaller model.
+const IPHONES = {
+  '320x568@2': 'iPhone SE (1st gen)',
+  '375x667@2': 'iPhone SE / 8',
+  '414x736@3': 'iPhone 8 Plus',
+  '375x812@3': 'iPhone 13 mini / 12 mini / 11 Pro / X',
+  '414x896@2': 'iPhone 11 / XR',
+  '414x896@3': 'iPhone 11 Pro Max / XS Max',
+  '390x844@3': 'iPhone 14 / 13 / 12 / 16e',
+  '428x926@3': 'iPhone 14 Plus / 13 Pro Max / 12 Pro Max',
+  '393x852@3': 'iPhone 16 / 15 / 15 Pro / 14 Pro',
+  '430x932@3': 'iPhone 16 Plus / 15 Pro Max / 15 Plus / 14 Pro Max',
+  '402x874@3': 'iPhone 17 / 17 Pro / 16 Pro',
+  '440x956@3': 'iPhone 17 Pro Max / 16 Pro Max',
+  '420x912@3': 'iPhone Air',
+};
+function iphoneModel() {
+  const w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
+  return IPHONES[`${w}x${h}@${Math.round(devicePixelRatio || 1)}`];
+}
+// For the voice: "iPhone 16 or 15", not a slash-separated list.
+function spokenModel() {
+  const m = modelFromUA();
+  if (!m) return '';
+  const parts = m.split(' / ');
+  return parts.length > 1 ? `${parts[0]}, or ${parts.slice(1, 3).map((x) => x.replace(/^iPhone /, '')).join(' or ')}` : m;
 }
 function osFromUA() {
   const match = UA.match(/(Android|Windows NT|CPU(?: iPhone)? OS|Mac OS X) ([\d._]+)/);
@@ -1017,7 +1040,7 @@ async function fingerprint() {
       ['REGION', region(zone)], ['LOCALE', lang], ['LANGUAGES', limit(langs, 26)], ['CLOCK', localClock], ['PLATFORM', platform],
     ]],
     ['DEVICE', [
-      ['MODEL', limit(hi?.model || modelFromUA(), 30)], ['SO', os],
+      ['MODEL', limit(hi?.model || modelFromUA(), 40)], ['SO', os],
       ['SCREEN', `${display(screen.width)} × ${display(screen.height)} @ ${display(dpr)}`],
       ['COLOUR', Number.isFinite(screen.colorDepth) ? `${screen.colorDepth}-bit` : null],
       ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : null], ['GPU', limit(gl.renderer, 26)],
@@ -1098,7 +1121,7 @@ const kit = {
   h, glow, $, F, S, IOS, venue: VENUE, asks: ASKS,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
-  offer, release, silenceForMic, flip: () => Perm.flip(), haunt: Haunt, motionAsk: () => motionAsk, model: () => modelFromUA(), record, locate, grants, footprint, notify, toast, onEnd,
+  offer, release, silenceForMic, flip: (f) => Perm.flip(f), os: () => osFromUA(), haunt: Haunt, model: () => modelFromUA(), spokenModel: () => spokenModel(), record, locate, grants, footprint, notify, toast, onEnd,
   fingerprint, priorGrants, display, timeZone, live: Live, fx: FX, quiet, guard,
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),
@@ -1138,8 +1161,8 @@ async function runFrom(ids) {
   }
 }
 function hardStop() {
-  Haunt.endMotion();
   stopWhisper();
+  NowPlaying.clear();
   abortAll();
   runEnds();
   release();
@@ -1167,6 +1190,7 @@ function replay() {
   quiet(runFrom(SCENES.map((s) => s.id)));
 }
 function staticReveal() {
+  NowPlaying.clear();
   // Last-resort reveal with no timing: the statement must always appear.
   release();
   S.running = false;
@@ -1206,7 +1230,7 @@ const onRM = () => {
   RM = mqRM.matches;
   body.classList.toggle('rm', RM);
   FX.setReducedMotion(RM);
-  FX.Parallax.enable(fxStarted && !RM);
+  FX.Parallax.enable(false);
   if (RM) { hideFlash(); Narr.stopFx(); FX.Scene3D.stop(); }
   else if (fxStarted) startSceneFX();
 };
@@ -1292,10 +1316,8 @@ function gate() {
     // Ordering matters: everything that needs the user gesture runs before any await.
     // Takeover first, then Audio.init() and the hijack sting back to back. Nothing is awaited.
     const entered = requestFS();
-    // iPhone: speech and motion sensors both have to be unlocked inside this tap. On iPhone the
-    // motion request shows a real system prompt, which is part of the point.
-    primeWhisper();
-    motionAsk = IOS ? requestMotion() : Promise.resolve(Haunt.ANDROID ? 'granted' : 'unsupported');
+    primeWhisper();                                    // iPhone: speech must be unlocked inside this tap
+    NowPlaying.prime();                                // iPhone: lock-screen card needs a media element started here
     sfx('init');
     sfx('sting', 'hijack');
     quiet(wakeOn());
@@ -1319,7 +1341,7 @@ function startSceneFX() {
 function initFX() {
   if (fxStarted) return;
   fxStarted = true;
-  FX.Parallax.enable(!RM);
+  FX.Parallax.enable(false);                 // no tilt: text must never move under the reader
   FX.Glitch.init(D.glitch);
   FX.Parallax.setFixed([{ el: D.mid, f: 0.18 }, { el: D.crt, f: -1.6 }]);
   startSceneFX();

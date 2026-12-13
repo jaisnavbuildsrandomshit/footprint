@@ -18,8 +18,8 @@ export const mark = (kind) => shown.add(kind);
 
 // The confession, in the order the fakes appeared. Empty when the viewer saw none of them.
 export function confession() {
-  const names = { screenshot: 'the screenshot', upload: 'the upload', photos: 'the photo in your gallery', rec: 'the screen recording', sync: 'the contact sync', battery: 'the battery drain' };
-  const list = ['screenshot', 'upload', 'photos', 'rec', 'sync', 'battery'].filter((x) => shown.has(x)).map((x) => names[x]);
+  const names = { screenshot: 'the screenshot', burst: 'the ten photos', upload: 'the upload', map: 'the twelve cities', photos: 'the photo in your gallery', rec: 'the screen recording', sync: 'the contact sync', battery: 'the battery drain' };
+  const list = ['screenshot', 'burst', 'upload', 'map', 'photos', 'rec', 'sync', 'battery'].filter((x) => shown.has(x)).map((x) => names[x]);
   if (!list.length) return '';
   const said = list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
   return `${said[0].toUpperCase()}${said.slice(1)}: fake. This page cannot do ${list.length === 1 ? 'that' : 'those'}. An app you installed can.`;
@@ -139,80 +139,130 @@ export function photosGrid(dataUrl, stamp) {
   return g;
 }
 
-// A red line that interrupts whatever is on screen, for motion reactions.
-let sayT = 0;
-export function say(text) {
-  let el = document.querySelector('.haunt-say');
-  if (!el) { el = document.createElement('div'); el.className = 'haunt-say'; el.setAttribute('role', 'status'); app().append(el); }
-  el.textContent = text;
-  el.classList.remove('in'); void el.offsetWidth; el.classList.add('in');
-  vibrate([40, 60, 40]);
-  clearTimeout(sayT);
-  sayT = setTimeout(() => el.classList.remove('in'), 2600);
+// Morse code on the flashlight, then it stays on. Android Chrome with the rear camera only.
+// The torch belongs to the camera: it goes off when the camera is released, and not before.
+const MORSE = { I: '..', S: '...', E: '.', Y: '-.--', O: '---', U: '..-' };
+export function torchMorse(track, text = 'I SEE YOU', unit = 110) {
+  if (!ANDROID) return () => {};
+  try { if (!track?.getCapabilities?.().torch) return () => {}; } catch { return () => {}; }
+  let alive = true, t = 0;
+  const set = (v) => { if (alive) track.applyConstraints({ advanced: [{ torch: v }] }).catch(() => { alive = false; }); };
+  const steps = [];                                  // [on?, units]
+  for (const word of text.split(' ')) {
+    for (const ch of word) {
+      for (const sym of MORSE[ch] || '') steps.push([true, sym === '.' ? 1 : 3], [false, 1]);
+      steps.push([false, 2]);                        // letter gap (1 + 2 = 3)
+    }
+    steps.push([false, 4]);                          // word gap (3 + 4 = 7)
+  }
+  let i = 0;
+  const step = () => {
+    if (!alive) return;
+    if (i >= steps.length) { set(true); return; }    // the message is over; the light stays on
+    const [on, n] = steps[i++];
+    set(on);
+    t = setTimeout(step, n * unit);
+  };
+  step();
+  return () => { alive = false; clearTimeout(t); try { track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {}); } catch { /* gone */ } };
 }
 
-// Motion watching outlives single scenes, so its stop handle lives here.
-let motionStop = null;
-export function setMotion(stop) { motionStop?.(); motionStop = stop; }
-export function endMotion() { try { motionStop?.(); } catch { /* ignore */ } motionStop = null; document.querySelector('.haunt-say')?.remove(); }
-// A slow double pulse in the hand, like a heartbeat. Repeats until stopped.
-export function heartbeat(on) {
-  clearInterval(beat);
-  beat = 0;
-  if (!on) { vibrate(0); return; }
-  const pulse = () => vibrate([70, 110, 50]);
-  pulse();
-  beat = setInterval(pulse, 1100);
+// The browser's own top bar turns red (Safari and Chrome both read theme-color).
+const themeMeta = () => document.querySelector('meta[name="theme-color"]');
+let themeSaved = null;
+export function barRed(on) {
+  const m = themeMeta();
+  if (!m) return;
+  if (on) { themeSaved ??= m.content; m.content = '#b00000'; }
+  else if (themeSaved != null) { m.content = themeSaved; themeSaved = null; }
 }
 
-// A red pill in the status bar, the way phones show screen recording. FAKE: nothing records.
-export function recPill(on, text = 'Screen recording') {
-  if (!on) { pill?.remove(); pill = null; return; }
-  shown.add('rec');
-  if (pill) return;
-  pill = document.createElement('div');
-  pill.className = 'sys-pill';
-  pill.textContent = text;
-  app().append(pill);
+// Nine copies of the live face, each a little behind the last, like nine people watching.
+// Frames live in a small ring buffer in memory and are overwritten continuously.
+export function faceGrid(video, mirrored = true) {
+  const g = document.createElement('div');
+  g.className = 'hc-grid';
+  const tiles = [];
+  for (let i = 0; i < 9; i++) { const c = document.createElement('canvas'); c.width = 120; c.height = 160; g.append(c); tiles.push(c); }
+  const ring = [], N = 24;
+  for (let i = 0; i < N; i++) { const c = document.createElement('canvas'); c.width = 120; c.height = 160; ring.push(c); }
+  let head = 0, alive = true, raf = 0, last = 0;
+  const draw = (now) => {
+    if (!alive) return;
+    raf = requestAnimationFrame(draw);
+    if (now - last < 80) return;
+    last = now;
+    const vw = video.videoWidth || video.width, vh = video.videoHeight || video.height;
+    if (!vw || !vh) return;
+    const r = ring[head % N], x = r.getContext('2d');
+    const sc = Math.max(120 / vw, 160 / vh);
+    x.save();
+    if (mirrored) { x.translate(120, 0); x.scale(-1, 1); }
+    try { x.drawImage(video, (120 - vw * sc) / 2, (160 - vh * sc) / 2, vw * sc, vh * sc); } catch { /* not ready */ }
+    x.restore();
+    head++;
+    tiles.forEach((c, i) => {
+      const src = ring[(head - 1 - i * 2 + N * 4) % N];
+      c.getContext('2d').drawImage(src, 0, 0);
+    });
+  };
+  raf = requestAnimationFrame(draw);
+  return { el: g, stop() { alive = false; cancelAnimationFrame(raf); for (const c of [...tiles, ...ring]) c.width = c.height = 0; g.remove(); } };
 }
 
-// A system-style banner, plainer than the app notifications. FAKE.
-export function banner(title, body, { ttl = 3400, kind = 'sync' } = {}) {
-  shown.add(kind);
-  const b = document.createElement('div');
-  b.className = 'sys-banner';
-  b.setAttribute('aria-hidden', 'true');
-  const t = document.createElement('b'); t.textContent = title;
-  const p = document.createElement('span'); p.textContent = body;
-  b.append(t, p);
-  app().append(b);
-  requestAnimationFrame(() => b.classList.add('in'));
-  vibrate(35);
-  setTimeout(() => { b.classList.remove('in'); setTimeout(() => b.remove(), 300); }, ttl);
-  return b;
+// Lines from the venue to twelve cities. FAKE: nothing is sent anywhere.
+const CITIES = [['Frankfurt', 50.1, 8.7], ['Lagos', 6.5, 3.4], ['Singapore', 1.35, 103.8], ['São Paulo', -23.5, -46.6], ['Ashburn', 39.0, -77.5], ['Moscow', 55.8, 37.6],
+  ['Seoul', 37.6, 127.0], ['Dubai', 25.2, 55.3], ['Dublin', 53.3, -6.3], ['Tokyo', 35.7, 139.7], ['Johannesburg', -26.2, 28.0], ['Hong Kong', 22.3, 114.2]];
+export function uploadMap(from, onCity) {
+  shown.add('map');
+  const W = 360, H = 200;
+  const px = (lat, lon) => [((lon + 180) / 360) * W, ((90 - lat) / 180) * H];
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('class', 'hc-map');
+  for (let lon = -180; lon <= 180; lon += 30) { const l = document.createElementNS(ns, 'line'); const [x] = px(0, lon); l.setAttribute('x1', x); l.setAttribute('x2', x); l.setAttribute('y1', 0); l.setAttribute('y2', H); l.setAttribute('class', 'g'); svg.append(l); }
+  for (let lat = -60; lat <= 60; lat += 30) { const l = document.createElementNS(ns, 'line'); const [, y] = px(lat, 0); l.setAttribute('x1', 0); l.setAttribute('x2', W); l.setAttribute('y1', y); l.setAttribute('y2', y); l.setAttribute('class', 'g'); svg.append(l); }
+  const [x0, y0] = px(from.lat, from.lon);
+  const home = document.createElementNS(ns, 'circle'); home.setAttribute('cx', x0); home.setAttribute('cy', y0); home.setAttribute('r', 4); home.setAttribute('class', 'home'); svg.append(home);
+  let i = 0, alive = true, t = 0;
+  const next = () => {
+    if (!alive || i >= CITIES.length) return;
+    const [name, lat, lon] = CITIES[i++];
+    const [x1, y1] = px(lat, lon);
+    const p = document.createElementNS(ns, 'path');
+    const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - 30;
+    p.setAttribute('d', `M${x0},${y0} Q${mx},${my} ${x1},${y1}`);
+    p.setAttribute('class', 'arc');
+    svg.append(p);
+    const d = document.createElementNS(ns, 'circle'); d.setAttribute('cx', x1); d.setAttribute('cy', y1); d.setAttribute('r', 2.5); d.setAttribute('class', 'dst'); svg.append(d);
+    onCity?.(name, i, CITIES.length);
+    vibrate(15);
+    t = setTimeout(next, 230);
+  };
+  next();
+  return { el: svg, stop() { alive = false; clearTimeout(t); svg.remove(); } };
 }
 
-// The battery figure in the status bar drops fast, as if something heavy is running. FAKE.
-export function drain(on) {
-  const el = document.getElementById('sb-bat');
-  clearInterval(drainIv);
-  drainIv = 0;
-  if (!el) return;
-  if (!on) { if (batSaved != null) el.textContent = batSaved; batSaved = null; el.classList.remove('draining'); return; }
-  if (batSaved == null) batSaved = el.textContent;
-  let v = parseInt(batSaved, 10);
-  if (!Number.isFinite(v)) v = 64;
-  el.classList.add('draining');
-  shown.add('battery');
-  drainIv = setInterval(() => { v = Math.max(1, v - 1); el.textContent = `${v}%`; }, 650);
-}
-
-// The screen tears for a moment.
-export function tear(ms = 220) {
-  const b = document.body;
-  b.classList.add('tear');
-  clearTimeout(tearT);
-  tearT = setTimeout(() => b.classList.remove('tear'), ms);
+// A case file built from what the page really knows: the face it just saw, the phone, the
+// system, the place it was told, the time. Nothing on it is invented except the stamp.
+export function idCard({ photo, model, os, place, campus, when }) {
+  const c = document.createElement('div');
+  c.className = 'hc-id';
+  const img = document.createElement('div');
+  img.className = 'hc-id__photo';
+  if (photo) { const i = document.createElement('img'); i.src = photo; i.alt = ''; img.append(i); }
+  const bars = document.createElement('i'); bars.className = 'hc-id__scan'; img.append(bars);
+  const rows = document.createElement('dl');
+  for (const [k, v] of [['SUBJECT', '01'], ['DEVICE', model], ['SYSTEM', os], ['LOCATION', place], ['SITE', campus], ['SEEN', when]]) {
+    if (!v) continue;
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    rows.append(dt, dd);
+  }
+  const stamp = document.createElement('b'); stamp.className = 'hc-id__stamp'; stamp.textContent = 'TRACKED';
+  c.append(img, rows, stamp);
+  return c;
 }
 
 export function stopAll() {
@@ -221,6 +271,7 @@ export function stopAll() {
   drain(false);
   clearTimeout(tearT);
   document.body.classList.remove('tear');
+  barRed(false);
   for (const b of document.querySelectorAll('.sys-banner, .sys-shot, .sys-flash')) b.remove();
   clearSurface();
 }
