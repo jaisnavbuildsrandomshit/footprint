@@ -2,7 +2,7 @@
 // The text is the only narrator (spec §3). Scenes receive a kit `k` from engine.js and never
 // touch permission APIs directly: k.offer() owns the ALLOW/REFUSE shell and the requests.
 
-import { wasCounted } from './count.js';
+import { wasCounted, wasRemembered } from './count.js';
 import { confession, mark } from './haunt.js';
 import { whisper, stopWhisper } from './whisper.js';
 import { watchMotion } from './motion.js';
@@ -1269,7 +1269,7 @@ async function endCard(k) {
       ? 'This was a simulation. In safe mode every request was simulated.'
       : 'This was a simulation. The requests were real; your answers stayed on this phone.')
       + (wasCounted()
-        ? ' Nothing you gave was stored, sent or kept. The only thing sent was one anonymous visit count when the page opened: no cookie, no name, none of your answers.'
+        ? ` Nothing you gave was stored, sent or kept. The only thing sent was one anonymous visit count when the page opened: no name, none of your answers.${wasRemembered() ? ' This phone keeps one flag saying it has been here, so it is counted as new only once.' : ''}`
         : ' Nothing was stored, sent or kept.')
       + (confession() ? ` ${confession()}` : '') }),
     k.h('p.rv-tally', { text: `GRANTED ${g}/${k.asks} · DECLINED ${k.S.declined}/${k.asks} · LOCATION NOT ASKED` }),

@@ -1,7 +1,7 @@
 // engine.js — scene machine, permission flow, branching, HUD, takeover, toasts.
 // Ground rules this file enforces:
-//  * Nothing the viewer gives leaves the device. No network APIs, no storage. State is in memory
-//    only. The one exception is count.js: a single anonymous visit count, off unless configured.
+//  * Nothing the viewer gives leaves the device. State is in memory only. The one exception is
+//    count.js: an anonymous visit count, and one "seen" flag in localStorage for new phones.
 //  * The only permission API is getUserMedia (camera, microphone). Perm.start() is called only
 //    from the ALLOW button's click handler. Perm.flip() is the one other call: after a camera
 //    grant, it swaps to the rear camera (no new prompt). Both go through mediaRequest().
@@ -12,7 +12,7 @@
 import * as FX from './fx.js';
 import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
 import { Audio } from './audio.js';
-import { countVisit, wasCounted } from './count.js';
+import { countVisit, wasCounted, stats } from './count.js';
 import * as Haunt from './haunt.js';
 import { prime as primeWhisper, stopWhisper } from './whisper.js';
 import { requestMotion } from './motion.js';
@@ -1341,6 +1341,7 @@ function main() {
   $('#hud-venue').textContent = VENUE.short;
   if (F.perf) { D.perf.hidden = false; D.perf.textContent = 'FPS — · GL DRAWS — · DPR —'; }
   if (F.test) { testCard(); return; }
+  if (Q.has('stats')) { body.dataset.scene = 'stats'; quiet(stats(D.stage)); return; }
   const wide = innerWidth > 900;
   if (F.present || (wide && !F.play && !F.safe && !F.speed)) { initFX(); presenter(); }
   else { if (!F.speed) countVisit(); gate(); }

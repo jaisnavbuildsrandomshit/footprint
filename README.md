@@ -1,6 +1,6 @@
 # THE FOOTPRINT
 
-A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about two and a half minutes, and plays as a short film in which an anonymous app, its identity redacted, takes your location without asking, then requests your camera and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step and no dependencies. It makes no network calls, except one optional anonymous visit count (see [Visitor analytics](#visitor-analytics)).
+A phone-first, self-playing web pitch about smartphone app permissions. It opens from a QR code, runs about two and a half minutes, and plays as a short film in which an anonymous app, its identity redacted, takes your location without asking, then requests your camera and microphone one at a time. Each choice you make is shown back to you as a visible footprint, and the film ends by showing you that nothing left the device and nothing was recorded. It is static HTML, CSS, and JavaScript with no build step and no dependencies. It makes no network calls except an anonymous visit counter (see [Visitor analytics](#visitor-analytics)).
 
 The film is **silent**. It has no spoken narration. Its narration is on-screen kinetic type, and a synthesised score is an optional enhancement. Every line is fully readable with sound off.
 
@@ -36,27 +36,22 @@ Open that URL on your phone to test it. Remember to replace `<user>` and `<repo>
 
 ## Visitor analytics
 
-The page can count visits with [GoatCounter](https://www.goatcounter.com), a free, open-source, cookieless counter. It is **off by default**.
+The page counts two numbers with [Abacus](https://abacus.jasoncameron.dev), a free public counter that needs **no account**:
 
-**What you see** in the GoatCounter dashboard: total visits, unique visitors per day, browsers, operating systems (so iPhone vs Android), countries, and referring sites.
+- **Visits:** +1 every time someone starts the film.
+- **New phones:** +1 only the first time a phone opens the film.
 
-**What is sent:** one request when the film's opening gate appears, carrying the page path, the page title, and the referring site if there is one. Nothing else: no cookie, no local storage, no screen size, no permission answers, no camera or microphone data, no score. GoatCounter reads browser, OS and country from the request itself and counts unique visitors with a hash that it rotates every day, so no device gets a lasting ID. The presenter screen (`?present`), `?test`, `?speed`, and `localhost` are not counted.
+**See the numbers:** open `https://<user>.github.io/<repo>/?stats`. Opening that page does not count.
 
-**The ending changes to stay true.** With counting on, the reveal reads "Nothing you gave left this device. None of it was recorded." and the end card says that one anonymous visit count was sent. With counting off, the original lines are shown.
+**What is sent:** a bare request to the counter when the film's opening gate appears. It has no cookie, no referrer, no device details, no permission answers, and no camera or microphone data. Like any server, the counter sees an IP address. The presenter screen (`?present`), `?test`, `?stats`, `?speed` and `localhost` are not counted.
 
-**About "new devices":** GoatCounter's unique visitors are counted per day, so one phone that opens the page on two different days counts as a visitor on each day. Without a cookie or a stored ID, nothing can tell a returning phone from a new one over a longer period. That is the privacy trade-off the film is about.
+**What is stored:** to count a phone as new only once, the page keeps one flag (`fp-seen`) in that browser's local storage. It says only "this phone has been here". Clearing website data removes it, and that phone then counts as new again. Private browsing tabs also count as new each time.
 
-### Turn it on
+**The ending stays true:** the reveal says "Nothing you gave left this device", and the end card names the visit count and the flag.
 
-1. Sign up at goatcounter.com and pick a code, for example `footprint`. Your dashboard is then at `https://footprint.goatcounter.com`.
-2. In `index.html`, add that address to `img-src` in the Content-Security-Policy line:
-   ```
-   img-src 'self' data: https://footprint.goatcounter.com;
-   ```
-   That is the only edit. `js/count.js` reads the address from the policy, and the policy is also what lets the browser send the request. Leave `connect-src 'none'` as it is.
-3. Push, open the GitHub Pages URL on a phone, and check the dashboard. A visit can take a minute or two to show up.
+**Turn it off:** in `index.html`, change `connect-src https://abacus.jasoncameron.dev;` to `connect-src 'none';`.
 
-To turn counting off, remove the address from `img-src`.
+**Limits:** a free public counter has no uptime guarantee. If `?stats` shows `?`, the service is down or has changed. Anyone who knows the counter name in `js/count.js` (`NS`) could add fake hits to it, so treat the numbers as a rough guide.
 
 ## Make and print the QR code
 

@@ -156,3 +156,11 @@ body:has(#haunt .hc) #telemetry { display:none }
 }
 .haunt-say.in { animation:say 2.6s steps(1) forwards }
 @keyframes say { 0% { opacity:1; transform:none } 4% { transform:translateX(-6px) } 8% { transform:none } 92% { opacity:1 } 100% { opacity:0 } }
+
+/* ---- ?stats */
+[data-scene="stats"] #stage { display:grid; place-items:center; padding:24px }
+.stats { font-family:var(--sys); color:#fff; display:grid; gap:18px; max-width:420px; width:100% }
+.stats h2 { font-size:16px; letter-spacing:.12em; color:var(--alarm) }
+.stats p { display:grid; gap:2px; border-top:1px solid #222; padding-top:14px }
+.stats b { font-size:56px; font-weight:800; line-height:1 }
+.stats span, .stats small { color:var(--dim); font-size:14px }
