@@ -4,6 +4,36 @@
 
 import { wasCounted } from './count.js';
 import { confession, mark } from './haunt.js';
+import { whisper, stopWhisper } from './whisper.js';
+import { watchMotion } from './motion.js';
+
+// What it says when it feels the phone move. Reads orientation locally; nothing kept.
+const MOTION_LINES = {
+  shake: ['Stop shaking.', 'Your hands are shaking.'],
+  tilt: ['You just tilted me.', 'Do not turn me away.'],
+  flat: ['Putting me down will not help.'],
+  pickup: ['There you are again.'],
+};
+function startMotion(k) {
+  k.quiet(k.motionAsk().then((state) => {
+    if (state !== 'granted' || !k.alive()) return;
+    let last = 0;
+    k.haunt.setMotion(watchMotion((name, detail) => {
+      const now = performance.now();
+      if (now - last < 5000) return;              // one interruption at a time
+      let line;
+      if (name === 'hand') line = detail?.side === 'left' ? 'Left hand.' : 'Right hand.';
+      else line = MOTION_LINES[name]?.[Math.floor(Math.random() * MOTION_LINES[name].length)];
+      if (!line) return;
+      last = now;
+      k.haunt.say(line);
+    }));
+  }));
+}
+const spokenTime = () => {
+  const d = new Date(), h = d.getHours() % 12 || 12, m = d.getMinutes();
+  return `${h} ${m === 0 ? "o'clock" : m < 10 ? `oh ${m}` : m}`;
+};
 
 // The reveal says exactly what left the device. With the visit counter on (count.js), one
 // anonymous count did, so the claim narrows to what the viewer gave. Off, the original stands.
@@ -40,6 +70,7 @@ export const SCRIPT = {
   'cam.human.1': 'I can see the wall behind you.',
   'cam.hold': 'Hold still.',
   'cam.sent': 'Got it.',
+  'cam.photos': 'It is in your photos now.',
   'cam.flip.1': 'Now the other one.',
   'cam.flip.2': 'Who is that next to you.',
   'cam.deny': 'You kept the camera closed.',
@@ -281,6 +312,7 @@ async function open(k) {
   k.burst(2, 80);
   let previous = [];
   k.quiet(k.priorGrants().then((grants) => { previous = grants; }));
+  startMotion(k);
 
   const cv = k.h('canvas.fp-print', { 'aria-hidden': 'true' });
   const board = k.h('div.fp-rows');
@@ -363,6 +395,8 @@ async function open(k) {
   await k.wait(500);
 
   await k.cue('open.2', { text: `${n} things about you. I have read every one of them.`, instant: true });
+  k.haunt.screenshot();                          // FAKE: nothing is saved. Confessed at the end.
+  await k.wait(700);
   await k.cue('open.3');
 
   // Hard cut to one line, and nothing else, for long enough to be uncomfortable.
@@ -370,7 +404,10 @@ async function open(k) {
   const L = k.mount('void');
   L.fore.append(k.h('div.void', null, k.glow('h2', 'YOU HAVE NOT GIVEN ME ANYTHING YET.', 'void-line chroma')));
   k.sfx('drone', false);
-  await k.wait(2200);
+  // In the silence, the phone whispers to them in its own voice. On-device voices only.
+  const said = k.F.speed ? Promise.resolve(false)
+    : whisper(`${k.model() || 'this phone'}. It is ${spokenTime()}. I can see you.`);
+  await Promise.all([k.wait(2200), Promise.race([said, k.wait(5200)])]);
   // FICTION: three fake OS notifications slide down from the top edge.
   for (let i = 0; i < FAKE_NOTIFS.length; i++) {
     k.notify(FAKE_NOTIFS[i]);
@@ -736,8 +773,8 @@ async function cam(k) {
 
   // ---- 2. The shutter. A still of you, and a bar that says it is leaving. FAKE: it is not.
   if (!released) {
+    snap.hidden = false;                         // visible first: a hidden canvas measures 0×0
     snapshot(snap, live ? video : sim, mirrored && !!live);
-    snap.hidden = false;
     tracking = false;
     box.classList.add('locked');
     boxLabel.textContent = 'SUBJECT 01 · CAPTURED';
@@ -768,6 +805,19 @@ async function cam(k) {
       up.firstChild.textContent = 'SENT';
       await k.cue('cam.sent', { instant: true });
     }
+    // Their face in a fake Recents grid. FAKE: the gallery was never touched. Confessed at the end.
+    if (!released) {
+      let url = '';
+      try { if (snap.width && snap.height) url = snap.toDataURL('image/jpeg', 0.7); } catch { /* tainted or empty */ }
+      const d8 = new Date();
+      const grid = k.haunt.photosGrid(url, `Today ${String(d8.getHours()).padStart(2, '0')}:${String(d8.getMinutes()).padStart(2, '0')}`);
+      up.hidden = true;
+      k.live.stops.add(() => { grid.querySelector('img')?.removeAttribute('src'); url = ''; });
+      await k.cue('cam.photos', { instant: true });
+      if (!released) await k.wait(900);
+      grid.remove();
+      url = '';
+    }
   }
 
   // ---- 3. The other camera, without asking. Most phones need no new prompt for this.
@@ -787,6 +837,7 @@ async function cam(k) {
       cam.classList.add('rear');
       tag.replaceChildren(k.h('b', { text: '● LIVE' }), k.h('span', { text: ' REAR CAMERA' }));
       H.tear(260);
+      k.live.stops.add(H.torchFlicker(live.getVideoTracks()[0], 3200));   // Android only
       await k.cue('cam.flip.1', { instant: true });
       if (!released) await k.cue('cam.flip.2', { instant: true });
       if (!released) await k.wait(1400);
@@ -1137,6 +1188,8 @@ async function reveal(k) {
   // Hard cut to near-black. Everything goes quiet. Cyan returns regardless of score.
   k.black(false);
   k.release();
+  k.haunt.endMotion();
+  stopWhisper();
   const { fore } = k.mount('reveal', { parallax: false });
   k.mood('reveal');
   k.density(0, true);

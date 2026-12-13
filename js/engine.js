@@ -14,6 +14,9 @@ import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
 import { Audio } from './audio.js';
 import { countVisit, wasCounted } from './count.js';
 import * as Haunt from './haunt.js';
+import { prime as primeWhisper, stopWhisper } from './whisper.js';
+import { requestMotion } from './motion.js';
+let motionAsk = Promise.resolve('unsupported');
 
 /* ------------------------------------------------------------------ env */
 const Q = new URLSearchParams(location.search);
@@ -1095,7 +1098,7 @@ const kit = {
   h, glow, $, F, S, IOS, venue: VENUE, asks: ASKS,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
-  offer, release, silenceForMic, flip: () => Perm.flip(), haunt: Haunt, record, locate, grants, footprint, notify, toast, onEnd,
+  offer, release, silenceForMic, flip: () => Perm.flip(), haunt: Haunt, motionAsk: () => motionAsk, model: () => modelFromUA(), record, locate, grants, footprint, notify, toast, onEnd,
   fingerprint, priorGrants, display, timeZone, live: Live, fx: FX, quiet, guard,
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),
@@ -1135,6 +1138,8 @@ async function runFrom(ids) {
   }
 }
 function hardStop() {
+  Haunt.endMotion();
+  stopWhisper();
   abortAll();
   runEnds();
   release();
@@ -1287,6 +1292,10 @@ function gate() {
     // Ordering matters: everything that needs the user gesture runs before any await.
     // Takeover first, then Audio.init() and the hijack sting back to back. Nothing is awaited.
     const entered = requestFS();
+    // iPhone: speech and motion sensors both have to be unlocked inside this tap. On iPhone the
+    // motion request shows a real system prompt, which is part of the point.
+    primeWhisper();
+    motionAsk = IOS ? requestMotion() : Promise.resolve(Haunt.ANDROID ? 'granted' : 'unsupported');
     sfx('init');
     sfx('sting', 'hijack');
     quiet(wakeOn());

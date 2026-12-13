@@ -17,7 +17,10 @@ export function requestMotion() {
     for (const name of ['DeviceMotionEvent', 'DeviceOrientationEvent']) {
       const E = window[name];
       if (E && typeof E.requestPermission === 'function') {
-        asks.push(Promise.resolve().then(() => E.requestPermission()).catch(() => 'denied'));
+        // Called synchronously, inside the tap. Deferring it even one microtask loses the gesture on iOS.
+        let p;
+        try { p = E.requestPermission(); } catch { p = 'denied'; }
+        asks.push(Promise.resolve(p).catch(() => 'denied'));
       }
     }
     if (!asks.length) return Promise.resolve(motionSupported() ? 'granted' : 'unsupported');
