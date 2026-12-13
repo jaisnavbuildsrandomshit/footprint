@@ -1154,6 +1154,7 @@ async function runFrom(ids) {
     runEnds();
     release();
     if (e === ABORT) return;
+    try { console.warn('[footprint] scene failed, jumping to the reveal:', e); } catch { /* ignore */ }
     // Any real failure: the reveal is mandatory.
     if (S.scene === 'reveal' || S.scene === 'finale' || S.scene === 'end') return staticReveal();
     abortAll();

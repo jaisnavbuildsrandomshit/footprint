@@ -924,6 +924,128 @@ async function cam(k) {
   await meaning(k, s.fore, 'cam.mean.1', 'cam.mean.2');
 }
 
+function microphoneProof(k, s, r, sp, label, disc) {
+  const panel = proofPanel(k, 'mic', r.simulated ? 'SIGNAL · SAFE MODE' : 'LIVE SIGNAL');
+  panel.dataset.depth = '1';
+  const track = r.stream?.getAudioTracks()[0];
+  const value = trackInfo(track);
+  panel.append(proofRow(k, 'SAMPLE RATE', formatted(value('sampleRate'), 0, ' Hz')),
+    proofRow(k, 'CHANNELS', value('channelCount')), proofRow(k, 'DEVICE', shortHash(k, value('deviceId')), true));
+  const scope = k.h('canvas.scope', { width: 300, height: 60, 'aria-hidden': 'true' });
+  const graph = scope.getContext('2d');
+  function readout(key, initial) {
+    const number = k.h('span.readout__value.mono-num', { text: initial });
+    panel.append(k.h('div.readout', null, k.h('span', { text: key }), ' ', number));
+    return number;
+  }
+  panel.append(scope);
+  const peak = readout('PEAK', '—'), rms = readout('RMS', '—');
+  const meters = ['LOW', 'MID', 'HIGH'].map((name) => {
+    const bar = k.h('i.meter__bar', { style: '--v:0;transform:scaleX(0)' });
+    panel.append(k.h('div.meter', null, k.h('span.meter__label', { text: name }), bar));
+    return bar;
+  });
+  const vad = k.h('p.vad', { text: 'VOICE ACTIVITY · THRESHOLD' });
+  panel.append(vad);
+  const events = readout('EVENTS', '—');
+  const captured = readout('CAPTURED', r.stream ? '0.00 s' : '—');
+  const discarded = k.h('b.discard', { text: 'DISCARDED', hidden: true });
+  panel.append(discarded);
+  s.vis.append(panel);
+
+  let analyser, source, bins, waveform, timer, interval, stopped = false;
+  k.live.stops.add(() => {
+    stopped = true;
+    clearInterval(interval);
+    clearTimeout(timer);
+    try { source?.disconnect(); analyser?.disconnect(); } catch { /* already disconnected */ }
+    bins?.fill(0);
+    waveform?.fill(0);
+    graph?.clearRect(0, 0, scope.width, scope.height);
+    sp.drain();
+    peak.textContent = rms.textContent = events.textContent = '—';
+    for (const bar of meters) { bar.style.setProperty('--v', '0'); bar.style.transform = 'scaleX(0)'; }
+    vad.classList.remove('vad--active');
+    captured.textContent = r.stream ? '0.00 s' : '—';
+    discarded.hidden = false;
+    label.textContent = 'MICROPHONE RELEASED';
+    panel.querySelector('.panel__head').textContent = 'SIGNAL DISCARDED';
+    disc.hidden = true;
+    s.root.classList.remove('live');
+  });
+  label.textContent = r.stream ? 'INPUT: THIS ROOM — LIVE' : 'SIMULATED INPUT — SAFE MODE';
+  disc.textContent = r.stream ? 'LEVELS ONLY · SOUND ACTIVITY IS NOT SPEECH RECOGNITION' : 'SAFE MODE · NO LIVE AUDIO';
+  disc.hidden = false;
+  if (r.stream && r.actx) {
+    try {
+      source = r.actx.createMediaStreamSource(r.stream);
+      analyser = r.actx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.5;
+      source.connect(analyser);                         // no playback connection
+      waveform = new Float32Array(analyser.fftSize);
+      bins = new Uint8Array(analyser.frequencyBinCount);
+      sp.feed(() => bins);
+    } catch { analyser = null; }
+  }
+  if (r.stream && !analyser) label.textContent = 'INPUT: THIS ROOM — LEVELS UNAVAILABLE';
+  if (r.simulated) {
+    const fake = new Uint8Array(128);
+    sp.feed(() => {
+      const phase = performance.now() / 280;
+      for (let i = 0; i < 64; i++) fake[i] = Math.max(0, (120 + 100 * Math.sin(phase + i * 0.33)) * (1 - i / 64));
+      return fake;
+    });
+  }
+  const startedAt = r.openedAt ?? performance.now();
+  let count = 0, active = false, quietSamples = 0;
+  const db = (v) => v > 0 ? (20 * Math.log10(v)).toFixed(1) : '−∞';
+  function sample() {
+    if (r.stream) captured.textContent = `${((performance.now() - startedAt) / 1000).toFixed(2)} s`;
+    if (!analyser || r.actx.state !== 'running') return;
+    analyser.getFloatTimeDomainData(waveform);
+    analyser.getByteFrequencyData(bins);
+    let max = 0, energy = 0;
+    for (const v of waveform) { max = Math.max(max, Math.abs(v)); energy += v * v; }
+    const average = Math.sqrt(energy / waveform.length);
+    peak.textContent = `${db(max)} dBFS`;
+    rms.textContent = `${db(average)} dB`;
+    if (!active && average >= 10 ** (-42 / 20)) {
+      active = true;
+      count++;
+    }
+    quietSamples = average < 10 ** (-48 / 20) ? quietSamples + 1 : 0;
+    if (quietSamples >= 2) active = false;
+    vad.classList.toggle('vad--active', active);
+    events.textContent = String(count);
+
+    const hzPerBin = r.actx.sampleRate / analyser.fftSize;
+    const edge = [1, Math.ceil(250 / hzPerBin), Math.ceil(2500 / hzPerBin), bins.length];
+    meters.forEach((bar, i) => {
+      const start = Math.min(bins.length, edge[i]), end = Math.min(bins.length, edge[i + 1]);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += bins[j];
+      const level = end > start ? sum / ((end - start) * 255) : 0;
+      bar.style.setProperty('--v', level);
+      bar.style.transform = `scaleX(${level})`;
+    });
+    if (!graph) return;
+    graph.clearRect(0, 0, scope.width, scope.height);
+    graph.strokeStyle = `rgb(${accRGB()})`;
+    graph.beginPath();
+    for (let x = 0; x < scope.width; x++) {
+      const sampleY = waveform[Math.floor(x * waveform.length / scope.width)];
+      graph.lineTo(x, (1 - sampleY) * scope.height / 2);
+    }
+    graph.stroke();
+  }
+  track?.addEventListener('ended', () => { if (!stopped) k.release({ keepMicSilent: true }); }, { once: true });
+  sample();
+  interval = setInterval(sample, 100);
+  // The scene zeroes the counter on "Watch." This is only the backstop: never longer than 30s.
+  timer = setTimeout(() => k.release({ keepMicSilent: true }), Math.max(0, 30000 - (performance.now() - startedAt)));
+}
+
 // Delay line: microphone -> 3 s DelayNode -> speaker. The browser's echo cancellation is on
 // (the default for getUserMedia audio), and the gain stays under 1 so it cannot build up.
 function echoRoom(k, r) {
