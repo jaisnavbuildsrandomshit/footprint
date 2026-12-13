@@ -685,7 +685,7 @@ async function cam(k) {
     return;
   }
 
-  allowBeat(k, s, 'cam', 'CAMERA LIVE', 'FOOTPRINT +28%');
+  allowBeat(k, s, 'cam', 'CAMERA LIVE', 'FOOTPRINT +60%');
   const H = k.haunt;
   H.barRed(true);                                // the browser's own top bar goes red
   k.sfx('heartbeat', true, 68);
@@ -836,7 +836,8 @@ async function cam(k) {
 
   // ---- 7. The case file. Everything on it is real except the stamp.
   if (!released) {
-    const card = H.idCard({ photo: face, model: k.model(), os: k.os(), place: k.venue.name, campus: k.venue.campus, when: `${new Date().toLocaleDateString('en-GB')} · ${hhmm()}` });
+    const model = await k.refineModel();          // camera names now readable: Pro or not
+    const card = H.idCard({ photo: face, model, os: k.os(), place: k.venue.name, campus: k.venue.campus, when: `${new Date().toLocaleDateString('en-GB')} · ${hhmm()}` });
     cam.append(card);
     k.live.stops.add(() => card.remove());
     k.sfx('sting', 'alarm');
@@ -1144,12 +1145,11 @@ async function receipt(k) {
   // One of the three needed nothing from you. The chain says so. Geometry carries the meaning:
   // what was taken or given arrives nearer (depth 1) than what you kept (depth 2), and PROFILE
   // lands in front of all of them (depth 0). On merge the sources fall back (.why__chain.merged).
-  const state = { loc: 'taken', cam: k.S.grant.cam ? 'given' : 'kept', mic: k.S.grant.mic ? 'given' : 'kept' };
+  const state = { loc: 'taken', cam: k.S.grant.cam ? 'given' : 'kept' };
   const depth = (st) => (st === 'kept' ? '2' : '1');
   const nodes = [
     k.h('div.why__node.why__node--unasked', { hidden: true, 'data-depth': depth(state.loc), 'data-state': state.loc }, 'LOCATION', k.h('small', { text: 'NO PERMISSION ASKED' })),
     k.h('div.why__node', { text: 'CAMERA', hidden: true, 'data-depth': depth(state.cam), 'data-state': state.cam }),
-    k.h('div.why__node', { text: 'MICROPHONE', hidden: true, 'data-depth': depth(state.mic), 'data-state': state.mic }),
   ];
   // The arrow must stay the only <i> in the chain: the stylesheet spans it with :only-of-type.
   const arrow = k.h('i.why__arrow', { 'aria-hidden': 'true', hidden: true, 'data-depth': '1' });
@@ -1198,7 +1198,6 @@ async function receipt(k) {
   const items = [
     ['LOCATION', 'taken'],
     ['CAMERA', k.S.grant.cam ? 'given' : 'kept'],
-    ['MICROPHONE', k.S.grant.mic ? 'given' : 'kept'],
   ];
   const status = { given: 'GIVEN · RELEASED', kept: 'KEPT', taken: 'NOT ASKED' };
   const grid = k.h('div.rc-grid.in', null, ...items.map(([name, st], i) => k.h(`div.rc-cell.${st}`, { style: `--d:${i * 90}ms` },
@@ -1368,7 +1367,7 @@ export const SCENES = [
   { id: 'target', run: target },
   { id: 'geo', run: geo },
   { id: 'cam', run: cam },
-  { id: 'mic', run: mic },
+  // mic() is kept but not played: the microphone scene was cut. Add { id: 'mic', run: mic } to bring it back.
   { id: 'receipt', run: receipt },
   { id: 'reveal', run: reveal },
 ];

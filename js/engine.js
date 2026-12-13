@@ -41,7 +41,7 @@ function parseVenuePin(value) {
 const venueOverride = parseVenuePin(Q.get('venue'));
 VENUE.pin = venueOverride || { lat: VENUE.lat, lon: VENUE.lon };
 // Two real asks: camera and microphone. Location is taken without one.
-const ASKS = 2;
+const ASKS = 1;                      // the camera. The microphone scene was cut.
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)');
 let RM = mqRM.matches;
 const UA = navigator.userAgent;
@@ -148,7 +148,7 @@ const S = {
 };
 const grants = () => (S.grant.cam ? 1 : 0) + (S.grant.mic ? 1 : 0);
 // Location adds to the footprint without being granted: that is the point of the location beat.
-const footprint = () => 12 + (S.located ? 24 : 0) + (S.grant.cam ? 28 : 0) + (S.grant.mic ? 32 : 0);
+const footprint = () => 12 + (S.located ? 24 : 0) + (S.grant.cam ? 60 : 0);
 // corruption = grants / ASKS. Six type layers, three per grant (see Narr below).
 const corruptLevel = () => [0, 2, 3][grants()] ?? 3;
 function resetState() {
@@ -777,42 +777,87 @@ async function readBattery() {
     return b;
   }
 }
+// ---- phone model. Everything here is read on the phone and never sent.
+// Chrome on Android hides the model in the user agent ("K"), but hands it to any page that asks
+// through userAgentData. Asked once at start-up; no permission, no prompt.
+let hiModel = null, hiPlatform = null, camKind = null;
+try {
+  navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion'])
+    .then((v) => { hiModel = v?.model || null; hiPlatform = v?.platformVersion || null; }, () => {});
+} catch { /* not Chromium */ }
+
+// Samsung model codes to names, for the phones most likely in the room. Unknown codes are shown as
+// they are: "CPH2581" is just as specific, and looks worse.
+const SAMSUNG = [
+  [/^SM-S93[18]/, (c) => `Galaxy S25${c.includes('S938') ? ' Ultra' : ''}`], [/^SM-S936/, () => 'Galaxy S25+'],
+  [/^SM-S92[18]/, (c) => `Galaxy S24${c.includes('S928') ? ' Ultra' : ''}`], [/^SM-S926/, () => 'Galaxy S24+'], [/^SM-S721/, () => 'Galaxy S24 FE'],
+  [/^SM-S91[18]/, (c) => `Galaxy S23${c.includes('S918') ? ' Ultra' : ''}`], [/^SM-S916/, () => 'Galaxy S23+'], [/^SM-S711/, () => 'Galaxy S23 FE'],
+  [/^SM-S90[18]/, (c) => `Galaxy S22${c.includes('S908') ? ' Ultra' : ''}`], [/^SM-S906/, () => 'Galaxy S22+'],
+  [/^SM-F95/, () => 'Galaxy Z Fold6'], [/^SM-F94/, () => 'Galaxy Z Fold5'], [/^SM-F74/, () => 'Galaxy Z Flip6'], [/^SM-F73/, () => 'Galaxy Z Flip5'],
+  [/^SM-A(\d)(\d)6/, (c, m) => `Galaxy A${m[1]}${m[2]}`], [/^SM-A(\d)(\d)5/, (c, m) => `Galaxy A${m[1]}${m[2]}`],
+  [/^SM-A(\d)(\d)4/, (c, m) => `Galaxy A${m[1]}${m[2]}`], [/^SM-M(\d)(\d)/, (c, m) => `Galaxy M${m[1]}${m[2]}`],
+];
+function androidName(code) {
+  if (!code) return null;
+  for (const [re, name] of SAMSUNG) { const m = code.match(re); if (m) return name(code, m); }
+  return code;
+}
 function modelFromUA() {
-  const android = UA.match(/Android [^;)]+;\s*([^;)]+?)(?:\s+Build\/[^;)]+)?[;)]/i)?.[1].trim();
-  if (android && android !== 'K') return android;
+  const fromUA = UA.match(/Android [^;)]+;\s*([^;)]+?)(?:\s+Build\/[^;)]+)?[;)]/i)?.[1].trim();
+  if (/Android/i.test(UA)) return androidName(hiModel || (fromUA && fromUA !== 'K' ? fromUA : null));
   const apple = UA.match(/\b(iPhone|iPad|iPod)\b/)?.[0];
   return apple === 'iPhone' ? iphoneModel() || apple : apple;
 }
-// Safari never names the model. The screen does: each iPhone generation has its own size in CSS
-// pixels and pixel density, so this narrows it to one model or the few that share a screen.
-// Display Zoom shrinks the reported size, so a zoomed phone reads as a smaller model.
+// Safari never names the model. Three things it does give away, all on the phone:
+//  1. the screen, in CSS pixels and pixel density: each generation has its own (Display Zoom
+//     shrinks it, so a zoomed phone reads as a smaller model);
+//  2. after the camera is allowed, the camera names: "Back Triple Camera" is only on Pro models,
+//     "Back Dual Wide Camera" on the regular ones, a single "Back Camera" on SE, XR, 16e and Air;
+//  3. the iOS version, which rules out phones too new for it. Safari on iOS 26 still reports 18.6.
+// What is left is one name. Where two phones are identical on all three (iPhone 15 and 16), the
+// more common one is named first in the list below and wins.
+// cam: T = triple, W = dual wide, D = dual with telephoto (X era), S = single.
 const IPHONES = {
-  '320x568@2': 'iPhone SE (1st gen)',
-  '375x667@2': 'iPhone SE / 8',
-  '414x736@3': 'iPhone 8 Plus',
-  '375x812@3': 'iPhone 13 mini / 12 mini / 11 Pro / X',
-  '414x896@2': 'iPhone 11 / XR',
-  '414x896@3': 'iPhone 11 Pro Max / XS Max',
-  '390x844@3': 'iPhone 14 / 13 / 12 / 16e',
-  '428x926@3': 'iPhone 14 Plus / 13 Pro Max / 12 Pro Max',
-  '393x852@3': 'iPhone 16 / 15 / 15 Pro / 14 Pro',
-  '430x932@3': 'iPhone 16 Plus / 15 Pro Max / 15 Plus / 14 Pro Max',
-  '402x874@3': 'iPhone 17 / 17 Pro / 16 Pro',
-  '440x956@3': 'iPhone 17 Pro Max / 16 Pro Max',
-  '420x912@3': 'iPhone Air',
+  '320x568@2': [['iPhone SE (1st generation)', 'S', 9]],
+  '375x667@2': [['iPhone SE (3rd generation)', 'S', 15], ['iPhone SE (2nd generation)', 'S', 13], ['iPhone 8', 'S', 11]],
+  '414x736@3': [['iPhone 8 Plus', 'D', 11]],
+  '375x812@3': [['iPhone 13 mini', 'W', 15], ['iPhone 12 mini', 'W', 14], ['iPhone 11 Pro', 'T', 13], ['iPhone XS', 'D', 12], ['iPhone X', 'D', 11]],
+  '414x896@2': [['iPhone 11', 'W', 13], ['iPhone XR', 'S', 12]],
+  '414x896@3': [['iPhone 11 Pro Max', 'T', 13], ['iPhone XS Max', 'D', 12]],
+  '390x844@3': [['iPhone 13', 'W', 15], ['iPhone 14', 'W', 16], ['iPhone 12', 'W', 14], ['iPhone 13 Pro', 'T', 15], ['iPhone 12 Pro', 'T', 14], ['iPhone 16e', 'S', 18]],
+  '428x926@3': [['iPhone 14 Plus', 'W', 16], ['iPhone 13 Pro Max', 'T', 15], ['iPhone 12 Pro Max', 'T', 14]],
+  '393x852@3': [['iPhone 15', 'W', 17], ['iPhone 16', 'W', 18], ['iPhone 15 Pro', 'T', 17], ['iPhone 14 Pro', 'T', 16]],
+  '430x932@3': [['iPhone 15 Plus', 'W', 17], ['iPhone 16 Plus', 'W', 18], ['iPhone 15 Pro Max', 'T', 17], ['iPhone 14 Pro Max', 'T', 16]],
+  '402x874@3': [['iPhone 16 Pro', 'T', 18], ['iPhone 17', 'W', 26], ['iPhone 17 Pro', 'T', 26]],
+  '440x956@3': [['iPhone 16 Pro Max', 'T', 18], ['iPhone 17 Pro Max', 'T', 26]],
+  '420x912@3': [['iPhone Air', 'S', 26]],
 };
 function iphoneModel() {
   const w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height);
-  return IPHONES[`${w}x${h}@${Math.round(devicePixelRatio || 1)}`];
+  const all = IPHONES[`${w}x${h}@${Math.round(devicePixelRatio || 1)}`];
+  if (!all) return null;
+  const major = parseInt(UA.match(/OS (\d+)_/)?.[1], 10);
+  const ceiling = !Number.isFinite(major) ? 99 : major >= 18 ? 99 : major;   // 18.6 may really be 26
+  let pick = all.filter(([, , ios]) => ios <= ceiling);
+  if (camKind) { const byCam = pick.filter(([, cam]) => cam === camKind); if (byCam.length) pick = byCam; }
+  return (pick[0] || all[0])[0];
 }
-// For the voice: "iPhone 16 or 15", not a slash-separated list.
-function spokenModel() {
-  const m = modelFromUA();
-  if (!m) return '';
-  const parts = m.split(' / ');
-  return parts.length > 1 ? `${parts[0]}, or ${parts.slice(1, 3).map((x) => x.replace(/^iPhone /, '')).join(' or ')}` : m;
+// Called once the camera is allowed: camera names are only readable after a grant.
+async function refineModel() {
+  try {
+    const list = await navigator.mediaDevices?.enumerateDevices?.();
+    const labels = (list || []).filter((d) => d.kind === 'videoinput').map((d) => d.label || '');
+    if (labels.some((l) => /triple/i.test(l))) camKind = 'T';
+    else if (labels.some((l) => /dual wide/i.test(l))) camKind = 'W';
+    else if (labels.some((l) => /dual/i.test(l))) camKind = 'D';
+    else if (labels.some((l) => /back/i.test(l))) camKind = 'S';
+  } catch { /* labels hidden: keep the screen-only guess */ }
+  return modelFromUA();
 }
+const spokenModel = () => modelFromUA() || '';
 function osFromUA() {
+  // Chrome freezes the Android version in the user agent at 10; userAgentData has the real one.
+  if (/Android/i.test(UA) && hiPlatform) return `Android ${hiPlatform.split('.')[0]}`;
   const match = UA.match(/(Android|Windows NT|CPU(?: iPhone)? OS|Mac OS X) ([\d._]+)/);
   if (!match) return undefined;
   return `${match[1].startsWith('CPU') ? 'iOS' : match[1]} ${match[2].replaceAll('_', '.')}`;
@@ -996,7 +1041,7 @@ async function fingerprint() {
   const stream = [
     ['USER AGENT', limit(UA, 64)], ['UA BRANDS', limit(brands, 44)], ['UA PLATFORM', uad?.platform], ['UA MOBILE', yesNo(uad?.mobile)],
     ['FULL VERSION', fullVersion], ['OS VERSION', hi?.platformVersion], ['ARCH', hi?.architecture ? `${hi.architecture}${hi.bitness ? ` ${hi.bitness}-bit` : ''}` : undefined],
-    ['MODEL', hi?.model || modelFromUA()], ['VENDOR', navigator.vendor], ['APP VERSION', limit(navigator.appVersion, 40)],
+    ['MODEL', modelFromUA() || hi?.model], ['VENDOR', navigator.vendor], ['APP VERSION', limit(navigator.appVersion, 40)],
     ['OSCPU', navigator.oscpu], ['PLATFORM', navigator.platform],
     ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : undefined], ['TOUCH POINTS', touch],
     ['GL VENDOR', limit(gl.vendor, 32)], ['GL RENDERER', limit(gl.renderer, 32)], ['GL VERSION', limit(gl.version, 24)],
@@ -1040,7 +1085,7 @@ async function fingerprint() {
       ['REGION', region(zone)], ['LOCALE', lang], ['LANGUAGES', limit(langs, 26)], ['CLOCK', localClock], ['PLATFORM', platform],
     ]],
     ['DEVICE', [
-      ['MODEL', limit(hi?.model || modelFromUA(), 40)], ['SO', os],
+      ['MODEL', limit(modelFromUA() || hi?.model, 40)], ['SO', os],
       ['SCREEN', `${display(screen.width)} × ${display(screen.height)} @ ${display(dpr)}`],
       ['COLOUR', Number.isFinite(screen.colorDepth) ? `${screen.colorDepth}-bit` : null],
       ['CORES', cores], ['MEMORY', Number.isFinite(memory) ? `${memory} GB` : null], ['GPU', limit(gl.renderer, 26)],
@@ -1121,7 +1166,7 @@ const kit = {
   h, glow, $, F, S, IOS, venue: VENUE, asks: ASKS,
   rm: () => RM,
   mount, cue, note, holdText, wait, type, cut, mood, density, hud, sfx,
-  offer, release, silenceForMic, flip: (f) => Perm.flip(f), os: () => osFromUA(), haunt: Haunt, model: () => modelFromUA(), spokenModel: () => spokenModel(), record, locate, grants, footprint, notify, toast, onEnd,
+  offer, release, silenceForMic, flip: (f) => Perm.flip(f), os: () => osFromUA(), haunt: Haunt, model: () => modelFromUA(), spokenModel: () => spokenModel(), refineModel: () => refineModel(), record, locate, grants, footprint, notify, toast, onEnd,
   fingerprint, priorGrants, display, timeZone, live: Live, fx: FX, quiet, guard,
   burst: (n, ms) => FX.Glitch.burst(n, ms),
   rain: (on) => FX.Rain.on(on),
