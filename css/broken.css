@@ -155,9 +155,8 @@ body:has(#haunt .hc) #telemetry { display:none }
 }
 @keyframes beg { 50% { box-shadow:0 0 0 10px rgb(255 26 26 / 0) } }
 
-/* ---- the lens: zoom */
+/* ---- the lens */
 .hc-lens { position:absolute; inset:0; transition:transform 3.2s cubic-bezier(.4,0,.2,1) }
-.hc-lens.zoom { transform:scale(2.6) }
 .hc-cross { position:absolute; inset:0; pointer-events:none; display:none }
 
 /* ---- nine watchers */
@@ -190,3 +189,8 @@ body:has(#haunt .hc) #telemetry { display:none }
 .hc-id dd { overflow-wrap:anywhere }
 .hc-id__stamp { position:absolute; right:12px; bottom:10px; color:var(--alarm); border:3px solid; padding:2px 8px; font:900 20px/1 var(--sys); letter-spacing:.12em; transform:rotate(-9deg); animation:stamp .18s .35s both }
 @media (prefers-reduced-motion: reduce) { .hc-lens { transition:none } .btn-allow { animation:none } }
+
+/* ---- end credits: TEAM 6-B big, the crew listed under it */
+.credit .credit__line.credit__line--by { font-size:clamp(44px,15vw,84px); font-weight:900; letter-spacing:-.03em; line-height:.95; color:#fff }
+.credit__names { list-style:none; margin:clamp(18px,3.4dvh,30px) 0 0; padding:0; display:flex; flex-direction:column; gap:8px;
+  font-size:clamp(15px,4.4vw,19px); font-weight:600; letter-spacing:.01em; color:#d6d6d6 }

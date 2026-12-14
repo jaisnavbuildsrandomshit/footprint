@@ -81,8 +81,10 @@ export const SCRIPT = {
   'cta.1': 'One app. Tonight. Settings. Permissions.',
   'cta.2': 'Remove one thing it does not need to work.',
   'cta.3': 'Then do it again tomorrow.',
-  'cred.2': 'Made by TEAM 6-B.',
+  'cred.2': 'TEAM 6-B',
 };
+
+const CREW = ['Jaisnav Mohapatra', 'Tanishka Lagoo', 'Krishna Sharma', 'Daiwik Aggarwal'];
 
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
 export const NEVER_CORRUPT = new Set([
@@ -722,25 +724,14 @@ async function cam(k) {
     grid.stop(); grid = null;
   }
 
-  // ---- 3. Hold still. The lens crawls in on the face.
-  if (!released) {
-    k.sfx('heartbeat', true, 92);
-    const B = box.getBoundingClientRect(), L = cam.getBoundingClientRect();
-    const ox = B.width ? ((B.left + B.width / 2 - L.left) / L.width) * 100 : 50;
-    const oy = B.height ? ((B.top + B.height / 2 - L.top) / L.height) * 100 : 40;
-    lens.style.transformOrigin = `${ox}% ${oy}%`;
-    tracking = false;
-    box.hidden = true;
-    lens.classList.add('zoom');
-    await k.cue('cam.hold', { instant: true, duck: false });
-    if (!released) await k.wait(1800);
-  }
+  // The face box steps aside for the burst.
+  tracking = false;
+  box.hidden = true;
 
   // ---- 4. Burst: ten pictures in two seconds. FAKE: none of them is saved.
   if (!released) {
     mark('burst');
     snap.hidden = false;                         // visible first: a hidden canvas measures 0×0
-    lens.classList.remove('zoom');
     for (let i = 0; i < 10 && !released; i++) {
       snapshot(snap, source(), mirrored() && !!live);
       tag.replaceChildren(k.h('b', { text: '■' }), k.h('span', { text: ` IMG_${String(417 + i).padStart(4, '0')}.JPG` }));
@@ -1303,7 +1294,8 @@ async function endCard(k) {
   // The final frame: the credit, alone, clean (never corrupted: it is not a cue). It is built once,
   // complete, with its two buttons, and nothing changes after it appears. Everything else is a scroll up.
   const credit = k.h('div.credit', { 'aria-live': 'polite' },
-    k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }));
+    k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }),
+    k.h('ul.credit__names', null, ...CREW.map((name) => k.h('li', { text: name }))));
   const buttons = k.h('div.end-btns', null,
     k.h('button.pbtn.ghost', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
     k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }));
