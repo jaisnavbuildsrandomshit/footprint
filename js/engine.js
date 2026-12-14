@@ -711,7 +711,7 @@ function offer({ kind, ring, onWaiting, seconds = 10, hold = false }) {
   aborters.add(cancel);
   return api;
 }
-D.allow.addEventListener('click', (e) => { if (e.isTrusted) current?.allowTap(); });
+D.allow.addEventListener('click', (e) => { if (!e.isTrusted) return; Haunt.stampClipboard(); current?.allowTap(); });
 
 /* ----------------------------------------------------------- fingerprint */
 // Everything here is readable by any web page without asking. Read locally, shown, never sent.

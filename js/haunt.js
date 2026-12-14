@@ -241,14 +241,35 @@ export function idCard({ photo, model, os, place, campus, when }) {
 }
 
 // A slow double pulse in the hand, like a heartbeat. Repeats until stopped.
-export function heartbeat(on) {
+export function heartbeat(on, every = 1100) {
   clearInterval(beat);
   beat = 0;
   if (!on) { vibrate(0); return; }
   const pulse = () => vibrate([70, 110, 50]);
   pulse();
-  beat = setInterval(pulse, 1100);
+  beat = setInterval(pulse, every);
 }
+
+// Named vibration patterns. Android buzzes the whole phone; iPhone gets one haptic tick per
+// buzz (experimental); desktop does nothing.
+const PATTERNS = {
+  knock: [90, 170, 90, 170, 90, 1000, 90, 170, 90],          // knock knock knock ... knock knock
+  sos: [100, 100, 100, 100, 100, 320, 320, 120, 320, 120, 320, 320, 100, 100, 100, 100, 100],
+  long: [1400],
+};
+export function buzz(name) { if (PATTERNS[name]) vibrate(PATTERNS[name]); }
+
+// REAL, and said at the reveal: 'I SEE YOU' is put on the clipboard during a tap, so it turns up
+// the next time they paste. Must be called synchronously inside a trusted tap.
+let clipped = false;
+export function stampClipboard() {
+  if (clipped) return;
+  try {
+    const p = navigator.clipboard?.writeText?.('I SEE YOU');
+    p?.then?.(() => { clipped = true; }, () => {});
+  } catch { /* no clipboard: nothing happens */ }
+}
+export const wasClipped = () => clipped;
 
 // A red pill in the status bar, the way phones show screen recording. FAKE: nothing records.
 export function recPill(on, text = 'Screen recording') {

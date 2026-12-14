@@ -3,7 +3,7 @@
 // touch permission APIs directly: k.offer() owns the ALLOW shell and the requests.
 
 import { wasCounted, wasRemembered } from './count.js';
-import { confession, mark } from './haunt.js';
+import { confession, mark, buzz, wasClipped } from './haunt.js';
 import { setCard, clear as clearCard } from './nowplaying.js';
 import { whisper, stopWhisper } from './whisper.js';
 const spokenTime = () => {
@@ -383,6 +383,8 @@ async function open(k) {
     : `${model || 'this phone'}. It is ${spokenTime()}. I can see you.`;
   const said = k.F.speed ? Promise.resolve(false) : whisper(line);
   await Promise.all([k.wait(2200), Promise.race([said, k.wait(5200)])]);
+  k.haunt.buzz('knock');                               // something knocks, from inside the phone
+  await k.wait(k.F.speed ? 50 : 2000);
   k.sfx('drone', true, 0.6);
   await k.cue('open.4');
   const pg = previous;
@@ -554,6 +556,7 @@ async function geo(k) {
 
   const v = verdictFrame(k, s, 'statement--assert');
   v.add('I KNOW WHERE YOU ARE', 20);
+  k.haunt.buzz('sos');
   k.black(false);
   k.sfx('sting', 'alarm');
   await k.wait(2400);
@@ -645,6 +648,7 @@ async function cam(k) {
   const H = k.haunt;
   H.barRed(true);                                // the browser's own top bar goes red
   k.sfx('heartbeat', true, 68);
+  H.heartbeat(true, 1100);                             // the phone itself starts to pulse
   setCard({ title: 'Watching you' });            // iPhone lock screen, if they lock it now
   // ---- 1. Your face, the whole screen. No frame around it, nothing between you and it.
   s.root.classList.add('live', 'fullcam');
@@ -845,6 +849,7 @@ async function cam(k) {
     if (await switchTo('environment')) {
       stopTorch = H.torchMorse(live?.getVideoTracks()[0]);
       k.sfx('heartbeat', true, 120);
+      H.heartbeat(true, 420);
       await k.cue('cam.flip.4', { instant: true });
       if (!released) await k.wait(k.F.speed ? 50 : 2600);
     }
@@ -852,6 +857,7 @@ async function cam(k) {
 
   // ---- 9. Let go. Everything stops here, and the screen says so.
   k.sfx('heartbeat', false);
+  H.heartbeat(false);
   k.release();
   H.clearSurface();
   s.root.classList.remove('fullcam');
@@ -1194,6 +1200,7 @@ async function reveal(k) {
   k.release();
   stopWhisper();
   clearCard();
+  buzz('long');                                       // one last long shudder, then nothing
   const { fore } = k.mount('reveal', { parallax: false });
   k.mood('reveal');
   k.density(0, true);
@@ -1275,7 +1282,8 @@ async function endCard(k) {
       + (wasCounted()
         ? ` Nothing you gave was stored, sent or kept. The only thing sent was one anonymous visit count when the page opened: no name, none of your answers.${wasRemembered() ? ' This phone keeps one flag saying it has been here, so it is counted as new only once.' : ''}`
         : ' Nothing was stored, sent or kept.')
-      + (confession() ? ` ${confession()}` : '') }),
+      + (confession() ? ` ${confession()}` : '')
+      + (wasClipped() ? ' One real thing was left behind: your clipboard now says I SEE YOU. We put it there when you tapped allow. Copy anything to replace it.' : '') }),
     k.h('p.rv-tally', { text: `GRANTED ${g}/${k.asks} · DECLINED ${k.S.declined}/${k.asks} · LOCATION NOT ASKED` }),
     k.h('p.end-sig', { text: 'MOTH // 0x4A1F' }),
     k.h('p.rv-kicker', { text: 'NOW GO TAKE THE REST BACK.' }),
