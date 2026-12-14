@@ -194,3 +194,31 @@ body:has(#haunt .hc) #telemetry { display:none }
 .credit .credit__line.credit__line--by { font-size:clamp(44px,15vw,84px); font-weight:900; letter-spacing:-.03em; line-height:.95; color:#fff }
 .credit__names { list-style:none; margin:clamp(18px,3.4dvh,30px) 0 0; padding:0; display:flex; flex-direction:column; gap:8px;
   font-size:clamp(15px,4.4vw,19px); font-weight:600; letter-spacing:.01em; color:#d6d6d6 }
+
+/* ---- ?review: the review form. Big taps, solid black, scrolls. */
+[data-scene="review"] #stage, [data-scene="stats"] #stage { overflow-y:auto; -webkit-overflow-scrolling:touch }
+[data-scene="review"] #stage { display:block; padding:28px 20px 48px }
+.review { font-family:var(--sys); color:#fff; max-width:520px; margin:0 auto; display:grid; gap:14px }
+.review__tag { color:var(--alarm); font-size:13px; font-weight:700; letter-spacing:.12em; margin:0 }
+.review__title { font-size:34px; line-height:1.05; font-weight:900; letter-spacing:-.02em; margin:0 }
+.review__sub { color:#a8a8a8; font-size:15px; margin:0 0 8px }
+.review__form { display:grid; gap:26px }
+.review__q { border:0; margin:0; padding:18px 0 0; border-top:1px solid #262626; display:grid; gap:12px }
+.review__q legend { font-size:18px; font-weight:700; padding:0; margin-bottom:12px }
+.review__opts { display:flex; flex-wrap:wrap; gap:8px }
+.review__q--overall .review__opts { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) }
+.review__opt { min-height:48px; padding:10px 14px; border-radius:10px; border:1px solid #3a3a3a; background:#111; color:#fff;
+  font:600 16px var(--sys); text-align:left; cursor:pointer }
+.review__q--overall .review__opt { text-align:center; font-size:22px; font-weight:800 }
+.review__opt[aria-pressed="true"] { background:var(--alarm); border-color:var(--alarm); color:#000 }
+.review__ends { display:flex; justify-content:space-between; color:#a8a8a8; font-size:13px; margin:0 }
+.review__err { color:var(--alarm); font-weight:700; margin:0 }
+.review__send { min-height:56px; border-radius:12px; border:0; background:var(--alarm); color:#000; font:900 18px var(--sys); letter-spacing:.06em; cursor:pointer }
+.review__thanks { font-size:20px; font-weight:700; line-height:1.4; margin:12px 0 0 }
+.stats__reviews { display:grid; gap:16px; margin-top:12px }
+.stats__q h3 { font-size:15px; color:#fff; margin:0 0 6px }
+.stats__row { color:#c9c9c9; font-size:14px; padding:2px 0; font-variant-numeric:tabular-nums; white-space:pre }
+[data-scene="stats"] #stage { place-items:start center }
+.end-btns { flex-wrap:wrap }
+.end-btns .review-link { flex:1 0 100%; display:flex; align-items:center; justify-content:center; min-height:48px; text-decoration:none;
+  background:var(--alarm); color:#000; border:0; font-weight:800 }

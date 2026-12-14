@@ -53,6 +53,10 @@ The page counts two numbers with [Abacus](https://abacus.jasoncameron.dev), a fr
 
 **Limits:** a free public counter has no uptime guarantee. If `?stats` shows `?`, the service is down or has changed. Anyone who knows the counter name in `js/count.js` (`NS`) could add fake hits to it, so treat the numbers as a rough guide.
 
+## Reviews
+
+`?review` is a short anonymous review form ("Leave a review of The Footprint pitch"), also linked from the film's end screen. `review-qr.png` in this folder is a printable QR code for it. Each answer adds 1 to a named counter on the same Abacus counter as the visit count (`reviews`, `overall-1` to `overall-5`, `hacked-*`, `part-*`, `check-*`). No name, no free text and no device details are sent. A phone that has reviewed keeps one flag (`fp-reviewed`) so it is asked only once. The totals, including the average rating, appear on `?stats`.
+
 ## Make and print the QR code
 
 The QR code is generated in the page itself. No library and no online QR service is involved.

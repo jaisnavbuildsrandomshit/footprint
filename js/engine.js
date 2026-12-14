@@ -13,6 +13,7 @@ import * as FX from './fx.js';
 import { SCRIPT, SCENES, NEVER_CORRUPT } from './scenes.js';
 import { Audio } from './audio.js';
 import { countVisit, wasCounted, stats } from './count.js';
+import { review } from './review.js';
 import * as Haunt from './haunt.js';
 import { prime as primeWhisper, stopWhisper } from './whisper.js';
 import * as NowPlaying from './nowplaying.js';
@@ -1410,6 +1411,7 @@ function main() {
   if (F.perf) { D.perf.hidden = false; D.perf.textContent = 'FPS — · GL DRAWS — · DPR —'; }
   if (F.test) { testCard(); return; }
   if (Q.has('stats')) { body.dataset.scene = 'stats'; quiet(stats(D.stage)); return; }
+  if (Q.has('review')) { body.dataset.scene = 'review'; review(D.stage); return; }
   const wide = innerWidth > 900;
   if (F.present || (wide && !F.play && !F.safe && !F.speed)) { initFX(); presenter(); }
   else { if (!F.speed) countVisit(); gate(); }

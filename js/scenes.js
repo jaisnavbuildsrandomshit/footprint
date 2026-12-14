@@ -1306,7 +1306,8 @@ async function endCard(k) {
     k.h('ul.credit__names', null, ...CREW.map((name) => k.h('li', { text: name }))));
   const buttons = k.h('div.end-btns', null,
     k.h('button.pbtn.ghost', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
-    k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }));
+    k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }),
+    k.h('a.pbtn.review-link', { href: './?review', text: 'LEAVE A REVIEW', 'data-no-fs': true }));
   cta.remove();
   const page = k.h('div.end-scroll', null, ...kids, cta, credit, buttons);
   await k.cut('hard');

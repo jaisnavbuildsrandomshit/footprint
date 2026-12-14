@@ -17,12 +17,12 @@ const FLAG = 'fp-seen';
 
 let sent = false, remembered = false;
 
-function enabled() {
+export function enabled() {
   const csp = document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content || '';
   const c = csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('connect-src')) || '';
   return c.includes(HOST);
 }
-const local = () => /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(location.hostname);
+export const local = () => /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(location.hostname);
 
 function hit(key) {
   // no-cors: the count goes up even if the service does not allow cross-site reads. Nothing is read.
@@ -69,6 +69,7 @@ export async function stats(root) {
   box.append(note);
   root.append(box);
   if (!enabled()) { v.textContent = n.textContent = 'off'; note.textContent = 'Counting is off: connect-src in index.html does not include the counter.'; return; }
+  const { reviewStats } = await import('./review.js');
   for (const [key, el] of [['visits', v], ['phones', n]]) {
     try {
       const r = await fetch(`${HOST}/get/${NS}/${key}`, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
@@ -76,4 +77,5 @@ export async function stats(root) {
       el.textContent = j && Number.isFinite(j.value) ? String(j.value) : r.status === 404 ? '0' : '?';
     } catch { el.textContent = '?'; }
   }
+  await reviewStats(box);
 }
