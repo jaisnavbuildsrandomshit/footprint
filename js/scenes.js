@@ -81,15 +81,13 @@ export const SCRIPT = {
   'cta.1': 'One app. Tonight. Settings. Permissions.',
   'cta.2': 'Remove one thing it does not need to work.',
   'cta.3': 'Then do it again tomorrow.',
-  'cred.2': 'Made by Jaisnav Mohapatra.',
-  'cred.3': 'Tanishka Lagoo · Krishna Sharma · Daiwik Aggarwal',
-  'cred.4': 'TEAM 6B',
+  'cred.2': 'Made by TEAM 6-B.',
 };
 
 // Cues that are always typeset clean, whatever was granted (spec §3/§4).
 export const NEVER_CORRUPT = new Set([
   'cam.deny', 'mic.deny', 'open.4', 'rev.1', 'rev.fake', 'rev.2', 'rev.3', 'whyp.6', 'room.1', 'room.2', 'room.3', 'room.4',
-  'cam.allow', 'cam.hold', 'cred.2', 'cred.3', 'cred.4',
+  'cam.allow', 'cam.hold', 'cred.2',
 ]);
 
 const SVG = {
@@ -1305,9 +1303,7 @@ async function endCard(k) {
   // The final frame: the credit, alone, clean (never corrupted: it is not a cue). It is built once,
   // complete, with its two buttons, and nothing changes after it appears. Everything else is a scroll up.
   const credit = k.h('div.credit', { 'aria-live': 'polite' },
-    k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }),
-    k.h('p.credit__line.credit__line--team', { 'data-cue': 'cred.3', text: SCRIPT['cred.3'] }),
-    k.h('p.credit__line.credit__line--unit', { 'data-cue': 'cred.4', text: SCRIPT['cred.4'] }));
+    k.h('p.credit__line.credit__line--by', { 'data-cue': 'cred.2', text: SCRIPT['cred.2'] }));
   const buttons = k.h('div.end-btns', null,
     k.h('button.pbtn.ghost', { type: 'button', text: 'REPLAY', onclick: () => k.replay() }),
     k.h('button.pbtn.ghost', { type: 'button', text: 'SHARE', 'data-no-fs': true, onclick: () => k.share() }));
