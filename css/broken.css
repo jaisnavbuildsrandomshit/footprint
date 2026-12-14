@@ -155,17 +155,10 @@ body:has(#haunt .hc) #telemetry { display:none }
 }
 @keyframes beg { 50% { box-shadow:0 0 0 10px rgb(255 26 26 / 0) } }
 
-/* ---- the lens: zoom, night vision, crosshair */
+/* ---- the lens: zoom */
 .hc-lens { position:absolute; inset:0; transition:transform 3.2s cubic-bezier(.4,0,.2,1) }
 .hc-lens.zoom { transform:scale(2.6) }
 .hc-cross { position:absolute; inset:0; pointer-events:none; display:none }
-.hc.rear .hc-cross { display:block; background:
-  linear-gradient(#6f6 0 0) center/1px 46% no-repeat, linear-gradient(#6f6 0 0) center/46% 1px no-repeat,
-  radial-gradient(circle,transparent 58px,rgb(102 255 102 / .7) 59px 60px,transparent 61px) }
-.hc.rear video, .hc.rear .hc-sim { filter:grayscale(1) sepia(1) hue-rotate(62deg) saturate(5) brightness(1.15) contrast(1.5) !important }
-.hc.rear::before { content:""; position:absolute; inset:0; z-index:1; pointer-events:none; background:radial-gradient(ellipse,transparent 45%,rgb(0 20 0 / .85)) }
-.hc.rear .hc-tag b, .hc.rear .hc-box { color:#6f6 }
-.hc.rear .hc-box span { background:#6f6 }
 
 /* ---- nine watchers */
 .hc-grid { position:absolute; inset:0; z-index:2; display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr); gap:2px; background:#000 }

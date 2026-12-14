@@ -51,7 +51,6 @@ export const SCRIPT = {
   'cam.id': 'Now I know who you are.',
   'cam.flip.3': 'Still you.',
   'cam.flip.4': 'I can switch whenever I want.',
-  'cam.flip.5': 'Look behind you.',
   'cam.flip.1': 'Now the other one.',
   'cam.flip.2': 'Who is that next to you.',
   'cam.deny': 'You kept the camera closed.',
@@ -376,8 +375,13 @@ async function open(k) {
   L.fore.append(k.h('div.void', null, k.glow('h2', 'YOU HAVE NOT GIVEN ME ANYTHING YET.', 'void-line chroma')));
   k.sfx('drone', false);
   // In the silence, the phone whispers to them in its own voice. On-device voices only.
-  const said = k.F.speed ? Promise.resolve(false)
-    : whisper(`${k.spokenModel() || 'this phone'}. It is ${spokenTime()}. I can see you.`);
+  // iPhone: Safari hides the exact model, so it just knows the kind of phone, and lets them know it.
+  // Android: it says the exact model out loud. Anything else: the old line.
+  const model = k.spokenModel();
+  const line = k.haunt.IOS ? "You're on an iPhone, aren't you?"
+    : k.haunt.ANDROID && model ? `${model}.`
+    : `${model || 'this phone'}. It is ${spokenTime()}. I can see you.`;
+  const said = k.F.speed ? Promise.resolve(false) : whisper(line);
   await Promise.all([k.wait(2200), Promise.race([said, k.wait(5200)])]);
   k.sfx('drone', true, 0.6);
   await k.cue('open.4');
@@ -535,7 +539,7 @@ function venueBlock(k) {
 // LOCATION — not an ask. An assertion (spec §20). No location API is ever called, anywhere.
 async function geo(k) {
   await k.cut('hard');
-  const s = shell(k, { n: '—', label: 'LOCATION · NOT ASKED', kind: 'geo', q: '' });
+  const s = shell(k, { n: '—', label: 'LOCATION', kind: 'geo', q: '' });
   s.qEl.hidden = true;
   // Dead screen, dead air. Nothing for long enough that the audience checks the phone is still on.
   k.black(true);
@@ -545,7 +549,7 @@ async function geo(k) {
   k.collapse(1, true);
   k.rain(false);
   k.mood('alarm');
-  k.locate();                                        // FOOTPRINT rises. Nobody was asked.
+  k.locate();
   await k.wait(1600);
 
   const v = verdictFrame(k, s, 'statement--assert');
@@ -568,42 +572,9 @@ async function geo(k) {
   // Everything stops moving. The address holds. The machine keeps talking under it, quietly.
   k.still(true);
   await k.wait(1900);
-  for (const id of ['room.1', 'room.2', 'room.3', 'room.4']) await k.cue(id, { instant: true, duck: false });
-  await k.wait(700);
   v.remove();
   k.still(false);
-
-  // Straight to the venue register: no map. The place was told, not measured.
-  await k.cut('hard');
-  k.hud('on');
-  k.mood('alarm');
-  k.collapse(0);
-  k.density(0.4);
-  k.sfx('drone', true, 0.6);
-  const block = venueBlock(k);
-  s.vis.append(block);
-  k.sfx('pop');
-  await k.wait(1900);
-  block.remove();
-
-  k.density(0.12, true);
-  // The real weekday on this phone, not a placeholder.
-  let day = 'TUESDAY';
-  try { day = new Date().toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase(); } catch { /* keep default */ }
-  await statements(k, s, ['ONE POINT.', 'ONE ROOM.', [`ONE ${day}.`, 1100]]);
-  const timeline = k.h('div.timeline', { 'data-depth': '1' });
-  s.fore.append(timeline);
-  const sequence = k.quiet((async () => {
-    for (const [when, what] of [['1 HOUR', 'a position'], ['1 DAY', 'a route'], ['1 MONTH', 'a routine']]) {
-      timeline.append(k.h('div.timeline__step.in', null, k.h('b.timeline__when', { text: when }), k.h('p.timeline__what', { text: what })));
-      await k.wait(160);
-    }
-  })());
-  await meaning(k, s.fore, 'geo.mean.2');
-  await sequence;
-  timeline.remove();
-  await statements(k, s, ['Home.', 'Work.', 'The gym.', 'The clinic.', 'Who you visit at eleven at night.'], { mono: true, id: 'geo.mean.3' });
-  await meaning(k, s.fore, 'geo.mean.4');
+  // Said the location. Straight on to the camera.
 }
 
 function trackInfo(track) {
@@ -837,7 +808,7 @@ async function cam(k) {
 
   // ---- 8. The cameras switch by themselves. Faster each time.
   const retag = () => tag.replaceChildren(k.h('b', { text: '● LIVE' }),
-    k.h('span', { text: `${facing === 'user' ? ' FRONT' : ' REAR'} CAMERA${facing === 'user' ? '' : ' · NIGHT'}${r.simulated ? ' · SIMULATED' : ''}` }));
+    k.h('span', { text: `${facing === 'user' ? ' FRONT' : ' REAR'} CAMERA${r.simulated ? ' · SIMULATED' : ''}` }));
   let flips = 0;
   const switchTo = async (to) => {
     if (released) return false;
@@ -886,7 +857,6 @@ async function cam(k) {
       stopTorch = H.torchMorse(live?.getVideoTracks()[0]);
       k.sfx('heartbeat', true, 120);
       await k.cue('cam.flip.4', { instant: true });
-      if (!released) await k.cue('cam.flip.5', { instant: true, duck: false });
       if (!released) await k.wait(k.F.speed ? 50 : 2600);
     }
   }
@@ -1130,11 +1100,13 @@ async function receipt(k) {
   // One of the three needed nothing from you. The chain says so. Geometry carries the meaning:
   // what was taken or given arrives nearer (depth 1) than what you kept (depth 2), and PROFILE
   // lands in front of all of them (depth 0). On merge the sources fall back (.why__chain.merged).
-  const state = { loc: 'taken', cam: k.S.grant.cam ? 'given' : 'kept' };
+  // The microphone was never asked for: its tab stays, always KEPT, no activity.
+  const state = { loc: 'taken', cam: k.S.grant.cam ? 'given' : 'kept', mic: 'kept' };
   const depth = (st) => (st === 'kept' ? '2' : '1');
   const nodes = [
     k.h('div.why__node.why__node--unasked', { hidden: true, 'data-depth': depth(state.loc), 'data-state': state.loc }, 'LOCATION', k.h('small', { text: 'NO PERMISSION ASKED' })),
     k.h('div.why__node', { text: 'CAMERA', hidden: true, 'data-depth': depth(state.cam), 'data-state': state.cam }),
+    k.h('div.why__node', { text: 'MICROPHONE', hidden: true, 'data-depth': depth(state.mic), 'data-state': state.mic }),
   ];
   // The arrow must stay the only <i> in the chain: the stylesheet spans it with :only-of-type.
   const arrow = k.h('i.why__arrow', { 'aria-hidden': 'true', hidden: true, 'data-depth': '1' });
@@ -1183,6 +1155,7 @@ async function receipt(k) {
   const items = [
     ['LOCATION', 'taken'],
     ['CAMERA', k.S.grant.cam ? 'given' : 'kept'],
+    ['MICROPHONE', 'kept'],
   ];
   const status = { given: 'GIVEN · RELEASED', kept: 'KEPT', taken: 'NOT ASKED' };
   const grid = k.h('div.rc-grid.in', null, ...items.map(([name, st], i) => k.h(`div.rc-cell.${st}`, { style: `--d:${i * 90}ms` },
