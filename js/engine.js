@@ -1354,6 +1354,8 @@ function gate() {
   const l2 = h('span.gate-line.gate-tap', null, 'TAP ANYWHERE TO SYNC', h('b.cur'));
   const btn = h('button.gate', { type: 'button', 'aria-label': 'Tap anywhere to sync and begin' }, l1, l2);
   fore.append(btn, h('p.corner.c-bl', { text: 'NO PERMISSIONS REQUESTED' }));
+  // Top of the start screen: straight to the review wall. It is a link, so it never starts the film.
+  fore.append(h('a.gate-review', { href: './?review', text: 'LEAVE A REVIEW →', 'data-no-fs': true }));
   if (F.safe) fore.append(h('p.corner.c-br', { text: 'SAFE MODE — SIMULATED' }));
   root.classList.add('tap');
   const onTap = (e) => {

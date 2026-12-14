@@ -222,3 +222,25 @@ body:has(#haunt .hc) #telemetry { display:none }
 .end-btns { flex-wrap:wrap }
 .end-btns .review-link { flex:1 0 100%; display:flex; align-items:center; justify-content:center; min-height:48px; text-decoration:none;
   background:var(--alarm); color:#000; border:0; font-weight:800 }
+
+/* ---- review wall + the top button on the start screen */
+.gate-review { position:fixed; top:max(14px,env(safe-area-inset-top)); right:14px; z-index:60; display:inline-flex; align-items:center;
+  min-height:44px; padding:0 16px; border-radius:22px; background:var(--alarm); color:#000; font:800 14px var(--sys);
+  letter-spacing:.06em; text-decoration:none }
+.review__back { color:#a8a8a8; font-size:15px; text-decoration:none; margin-bottom:4px }
+.review__label { font-size:18px; font-weight:700 }
+.review__input { width:100%; box-sizing:border-box; min-height:48px; border-radius:10px; border:1px solid #3a3a3a; background:#111;
+  color:#fff; font:500 17px var(--sys); padding:12px 14px; margin-top:-14px }
+.review__input:focus { outline:2px solid var(--alarm); outline-offset:1px }
+.review__text { resize:vertical; min-height:96px }
+.review__send:disabled { opacity:.6 }
+.rv-wall { display:grid; gap:12px; margin-top:28px; border-top:2px solid var(--alarm); padding-top:18px }
+.rv-wall__head { font-size:15px; letter-spacing:.14em; color:var(--alarm); margin:0 }
+.rv-wall__sum { color:#c9c9c9; font-size:15px; margin:0 }
+.rv-wall__list { display:grid; gap:10px }
+.rv-card { background:#0e0e0e; border:1px solid #262626; border-radius:12px; padding:14px 16px; display:grid; gap:6px }
+.rv-card__head { display:flex; justify-content:space-between; align-items:baseline; gap:12px }
+.rv-card__name { font-size:17px; overflow-wrap:anywhere }
+.rv-card__stars { color:var(--alarm); font-size:17px; letter-spacing:.06em; white-space:nowrap }
+.rv-card__text { margin:0; font-size:16px; line-height:1.45; color:#eaeaea; overflow-wrap:anywhere }
+.rv-card__meta { margin:0; font-size:13px; color:#9a9a9a }

@@ -55,7 +55,9 @@ The page counts two numbers with [Abacus](https://abacus.jasoncameron.dev), a fr
 
 ## Reviews
 
-`?review` is a short anonymous review form ("Leave a review of The Footprint pitch"), also linked from the film's end screen. `review-qr.png` in this folder is a printable QR code for it. Each answer adds 1 to a named counter on the same Abacus counter as the visit count (`reviews`, `overall-1` to `overall-5`, `hacked-*`, `part-*`, `check-*`). No name, no free text and no device details are sent. A phone that has reviewed keeps one flag (`fp-reviewed`) so it is asked only once. The totals, including the average rating, appear on `?stats`.
+`?review` is the public review wall ("Leave a review of The Footprint pitch"). It is linked from a **LEAVE A REVIEW** button at the top of the start screen and from the film's end screen, so the film's one QR code reaches it. A review is a name, a 1 to 5 rating, an optional "what got you" pick and an optional comment (280 characters). Every review is shown to everyone on that page, newest first, and the page refreshes it every 5 seconds.
+
+Reviews are kept in one public JSON document on jsonblob.com (no account). Its id is `BLOB` at the top of `js/review.js`. To create it, open `?review&setup` once in a normal browser and tap CREATE. Limits of a no-signup store: anyone who reads the code could rewrite or wipe the list, and jsonblob may delete documents nobody opens for a long time. Each rating is also added to the anonymous counter, so `?stats` keeps the count and the average even if the list is lost. A phone that has posted keeps one flag (`fp-reviewed`) so it posts only once.
 
 ## Make and print the QR code
 
