@@ -93,13 +93,6 @@ export const NEVER_CORRUPT = new Set([
   'cam.allow', 'cam.hold', 'cred.2', 'cred.3', 'cred.4',
 ]);
 
-// FICTION. Drawn in-page by notify(). No Notification API, no permission, no real data.
-const FAKE_NOTIFS = [
-  { app: 'MESSAGES', glyph: 'msg', msg: '"where are you"', ttl: 5000 },
-  { app: 'BANK', glyph: 'bank', msg: 'verification code 4192', ttl: 4300 },
-  { app: 'PHOTOS', glyph: 'photo', msg: '12 new memories', ttl: 3600 },
-];
-
 const SVG = {
   barcode: '<svg viewBox="0 0 40 40" aria-hidden="true"><g class="bars"><rect x="6" y="8" width="2" height="24"/><rect x="10" y="8" width="1" height="24"/><rect x="13" y="8" width="3" height="24"/><rect x="18" y="8" width="1" height="24"/><rect x="21" y="8" width="2" height="24"/><rect x="25" y="8" width="1" height="24"/><rect x="28" y="8" width="3" height="24"/><rect x="33" y="8" width="1" height="24"/></g><rect class="redact" x="4" y="17" width="32" height="6"/></svg>',
   loc: '<svg viewBox="0 0 24 24"><path d="M12 21s-6-6.2-6-11a6 6 0 1 1 12 0c0 4.8-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg>',
@@ -375,8 +368,6 @@ async function open(k) {
   await k.wait(500);
 
   await k.cue('open.2', { text: `${n} things about you. I have read every one of them.`, instant: true });
-  k.haunt.screenshot();                          // FAKE: nothing is saved. Confessed at the end.
-  await k.wait(700);
   await k.cue('open.3');
 
   // Hard cut to one line, and nothing else, for long enough to be uncomfortable.
@@ -388,12 +379,6 @@ async function open(k) {
   const said = k.F.speed ? Promise.resolve(false)
     : whisper(`${k.spokenModel() || 'this phone'}. It is ${spokenTime()}. I can see you.`);
   await Promise.all([k.wait(2200), Promise.race([said, k.wait(5200)])]);
-  // FICTION: three fake OS notifications slide down from the top edge.
-  for (let i = 0; i < FAKE_NOTIFS.length; i++) {
-    k.notify(FAKE_NOTIFS[i]);
-    if (i < FAKE_NOTIFS.length - 1) await k.wait(700);
-  }
-  await k.wait(900);
   k.sfx('drone', true, 0.6);
   await k.cue('open.4');
   const pg = previous;

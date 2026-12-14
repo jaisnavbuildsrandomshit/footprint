@@ -119,20 +119,6 @@ body.tear #stage, body.tear #haunt { filter:contrast(1.6) }
 /* The camera owns the whole screen: no telemetry over the face. */
 body:has(#haunt .hc) #telemetry { display:none }
 
-/* ---- fake screenshot (haunt.screenshot) */
-.sys-flash { position:absolute; inset:0; z-index:12; background:#fff; pointer-events:none; animation:sysflash .38s ease-out forwards }
-@keyframes sysflash { from { opacity:1 } to { opacity:0 } }
-.sys-shot {
-  position:absolute; z-index:11; left:14px; bottom:calc(var(--bt) + 18px); width:27vw; max-width:150px; aspect-ratio:9/19.5;
-  border-radius:10px; border:3px solid #fff; background:#000; overflow:hidden; box-shadow:0 10px 30px rgb(0 0 0 / .7);
-  transform:scale(3.4) translate(30%,-40%); opacity:0; transform-origin:bottom left; pointer-events:none;
-  transition:transform .5s cubic-bezier(.2,.9,.3,1),opacity .2s
-}
-.sys-shot.in { transform:none; opacity:1 }
-.sys-shot.out { transform:translateX(-140%); opacity:0 }
-.sys-shot__in { position:absolute; left:0; top:0; width:100vw; height:100dvh; transform:scale(.27); transform-origin:0 0; pointer-events:none }
-.sys-shot__in > * { position:absolute !important; inset:0 }
-
 /* ---- fake Photos "Recents" (haunt.photosGrid) */
 .sys-photos {
   position:absolute; inset:calc(var(--top) + 80px) 0 0; background:#000; z-index:2; padding:10px 2px;

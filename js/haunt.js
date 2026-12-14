@@ -18,8 +18,8 @@ export const mark = (kind) => shown.add(kind);
 
 // The confession, in the order the fakes appeared. Empty when the viewer saw none of them.
 export function confession() {
-  const names = { screenshot: 'the screenshot', burst: 'the ten photos', upload: 'the upload', map: 'the twelve cities', photos: 'the photo in your gallery', rec: 'the screen recording', sync: 'the contact sync', battery: 'the battery drain' };
-  const list = ['screenshot', 'burst', 'upload', 'map', 'photos', 'rec', 'sync', 'battery'].filter((x) => shown.has(x)).map((x) => names[x]);
+  const names = { burst: 'the ten photos', upload: 'the upload', map: 'the twelve cities', photos: 'the photo in your gallery', rec: 'the screen recording', sync: 'the contact sync', battery: 'the battery drain' };
+  const list = ['burst', 'upload', 'map', 'photos', 'rec', 'sync', 'battery'].filter((x) => shown.has(x)).map((x) => names[x]);
   if (!list.length) return '';
   const said = list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
   return `${said[0].toUpperCase()}${said.slice(1)}: fake. This page cannot do ${list.length === 1 ? 'that' : 'those'}. An app you installed can.`;
@@ -88,31 +88,6 @@ export function torchFlicker(track, ms = 2600) {
   };
   step();
   return () => { alive = false; clearTimeout(t); set(false); };
-}
-
-// Fake screenshot: flash, a thumbnail of this screen slides into the corner. FAKE: nothing is
-// saved. The thumbnail is a scaled copy of the page's own elements, not a capture.
-export function screenshot() {
-  shown.add('screenshot');
-  const root = app();
-  const flash = document.createElement('div');
-  flash.className = 'sys-flash';
-  root.append(flash);
-  setTimeout(() => flash.remove(), 380);
-  const shot = document.createElement('div');
-  shot.className = 'sys-shot';
-  shot.setAttribute('aria-hidden', 'true');
-  const inner = document.createElement('div');
-  inner.className = 'sys-shot__in';
-  for (const id of ['hud', 'stage']) {
-    const el = document.getElementById(id);
-    if (el) { const c = el.cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id')); inner.append(c); }
-  }
-  shot.append(inner);
-  root.append(shot);
-  requestAnimationFrame(() => shot.classList.add('in'));
-  vibrate(25);
-  setTimeout(() => { shot.classList.add('out'); setTimeout(() => shot.remove(), 400); }, 3200);
 }
 
 // A fake "Recents" grid with the viewer's own snapshot first. FAKE: nothing is in their gallery.
@@ -332,7 +307,7 @@ export function stopAll() {
   clearTimeout(tearT);
   document.body.classList.remove('tear');
   barRed(false);
-  for (const b of document.querySelectorAll('.sys-banner, .sys-shot, .sys-flash')) b.remove();
+  for (const b of document.querySelectorAll('.sys-banner')) b.remove();
   clearSurface();
 }
 
